@@ -298,6 +298,12 @@ dialogsMenuToggle: IconButton {
 	ripple: defaultRippleAnimationBgOver;
 }
 
+dialogsAccountSwitch: IconButton(dialogsMenuToggle) {
+	icon: icon {{ "menu/profile", dialogsMenuIconFg }};
+	iconOver: icon {{ "menu/profile", dialogsMenuIconFgOver }};
+	iconPosition: point(9px, 9px);
+}
+
 dialogsCalendar: IconButton {
 	width: 32px;
 	height: 35px;

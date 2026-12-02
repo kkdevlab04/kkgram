@@ -248,6 +248,7 @@ private:
 	void showCalendar();
 	void showSearchFrom();
 	void showMainMenu();
+	void showAccountSwitchMenu();
 	void clearSearchCache(bool clearPosts);
 	void setSearchQuery(const QString &query, int cursorPosition = -1);
 	void updateTopBarSuggestions();
@@ -351,6 +352,8 @@ private:
 		object_ptr<Ui::IconButton> toggle;
 		object_ptr<Ui::AbstractButton> under;
 	} _mainMenu;
+	object_ptr<Ui::IconButton> _accountSwitch;
+	base::unique_qptr<Ui::PopupMenu> _accountMenu;
 	object_ptr<Ui::IconButton> _searchForNarrowLayout;
 	object_ptr<Ui::InputField> _search;
 	object_ptr<Ui::FadeWrapScaled<Ui::IconButton>> _chooseFromUser;

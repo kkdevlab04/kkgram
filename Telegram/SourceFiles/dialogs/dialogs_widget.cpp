@@ -61,6 +61,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "inline_bots/bot_attach_web_view.h"
 #include "lang/lang_keys.h"
 #include "main/main_app_config.h"
+#include "main/main_account.h"
 #include "main/main_domain.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
@@ -236,6 +237,7 @@ Widget::Widget(
 		st::dialogsMenuToggle),
 	.under = object_ptr<MenuUnderButton>(_searchControls),
 })
+, _accountSwitch(_searchControls, st::dialogsAccountSwitch)
 , _searchForNarrowLayout(_searchControls, st::dialogsSearchForNarrowFilters)
 , _search(_searchControls, st::dialogsFilter, tr::lng_dlg_filter())
 , _chooseFromUser(
@@ -1534,7 +1536,34 @@ void Widget::setupSupportMode() {
 	) | rpl::to_empty);
 }
 
+void Widget::showAccountSwitchMenu() {
+	const auto domain = &controller()->session().domain();
+	const auto current = &controller()->session().account();
+	_accountMenu = base::make_unique_q<Ui::PopupMenu>(
+		_accountSwitch.data(),
+		st::popupMenuWithIcons);
+	for (const auto account : domain->orderedAccounts()) {
+		const auto session = account->maybeSession();
+		if (!session) {
+			continue;
+		}
+		_accountMenu->addAction(
+			session->user()->name(),
+			[=] { domain->activate(account); });
+	}
+	if (domain->accounts().size() < domain->maxAccounts()) {
+		_accountMenu->addSeparator();
+		_accountMenu->addAction(tr::lng_menu_add_account(tr::now), [=] {
+			Core::App().setActivePrimaryWindow(&controller()->window());
+			domain->addActivated(MTP::Environment{});
+		}, &st::menuIconAddAccount);
+	}
+	_accountMenu->popup(_accountSwitch->mapToGlobal(
+		QPoint(0, _accountSwitch->height())));
+}
+
 void Widget::setupMainMenuToggle() {
+	_accountSwitch->setClickedCallback([=] { showAccountSwitchMenu(); });
 	_mainMenu.under->setClickedCallback([=] {
 		_mainMenu.toggle->clicked({}, Qt::LeftButton);
 	});
@@ -4676,7 +4705,9 @@ void Widget::updateControlsGeometry() {
 
 	auto filterLeft = (controller()->filtersWidth()
 		? st::dialogsFilterSkip
-		: (st::dialogsFilterPadding.x() + _mainMenu.toggle->width()))
+		: (st::dialogsFilterPadding.x()
+			+ _mainMenu.toggle->width()
+			+ _accountSwitch->width()))
 		+ st::dialogsFilterPadding.x();
 	const auto filterRight = st::dialogsFilterSkip
 		+ st::dialogsFilterPadding.x();
@@ -4705,6 +4736,11 @@ void Widget::updateControlsGeometry() {
 		(_narrowWidth - _mainMenu.toggle->width()) / 2,
 		narrowRatio);
 	_mainMenu.toggle->moveToLeft(mainMenuLeft, st::dialogsFilterPadding.y());
+	_accountSwitch->moveToLeft(
+		mainMenuLeft + _mainMenu.toggle->width(),
+		st::dialogsFilterPadding.y());
+	_accountSwitch->setVisible(
+		!controller()->filtersWidth() && narrowRatio == 0.);
 	_mainMenu.under->setGeometry(
 		0,
 		0,
