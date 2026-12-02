@@ -616,6 +616,9 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 "lng_notification_reactions_show_sender" = "Show sender's name";
 "lng_notification_click_to_change" = "Click here to change";
 "lng_notification_on" = "On, {exceptions}";
+"lng_profile_notify_row" = "Notifications";
+"lng_profile_notify_on" = "On";
+"lng_profile_notify_off" = "Off";
 "lng_notification_off" = "Off, {exceptions}";
 "lng_notification_exceptions#one" = "{count} exception";
 "lng_notification_exceptions#other" = "{count} exceptions";

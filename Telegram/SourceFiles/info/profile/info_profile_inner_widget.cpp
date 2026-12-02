@@ -11,13 +11,18 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "apiwrap.h"
 #include "data/data_changes.h"
 #include "data/data_channel.h"
+#include "data/notify/data_notify_settings.h"
 #include "data/data_file_origin.h"
 #include "data/data_forum_topic.h"
 #include "data/data_peer.h"
 #include "data/data_photo.h"
 #include "data/data_saved_sublist.h"
+#include "data/data_session.h"
 #include "data/data_user.h"
 #include "info/profile/tabs/adapters/info_profile_tab_chats.h"
+#include "main/main_session.h"
+#include "ui/abstract_button.h"
+#include "ui/painter.h"
 #include "info/profile/tabs/adapters/info_profile_tab_media.h"
 #include "info/profile/tabs/adapters/info_profile_tab_members.h"
 #include "info/profile/tabs/adapters/info_profile_tab_peer_lists.h"
@@ -60,6 +65,62 @@ namespace Info {
 namespace Profile {
 
 namespace {
+
+// Notifications row in the info panel: a click mutes or unmutes the chat.
+class NotifyRow final : public Ui::AbstractButton {
+public:
+	NotifyRow(QWidget *parent, not_null<PeerData*> peer)
+	: AbstractButton(parent)
+	, _peer(peer) {
+		resize(parent->width(), kHeight);
+		setClickedCallback([=] {
+			const auto wasMuted = _peer->owner().notifySettings().isMuted(
+				_peer);
+			_peer->owner().notifySettings().update(
+				_peer,
+				Data::MuteValue{
+					.unmute = wasMuted,
+					.forever = !wasMuted,
+				});
+		});
+		_peer->session().changes().peerUpdates(
+			_peer,
+			Data::PeerUpdate::Flag::Notifications
+		) | rpl::on_next([=] {
+			update();
+		}, lifetime());
+	}
+
+protected:
+	void paintEvent(QPaintEvent *e) override {
+		auto p = Painter(this);
+		p.fillRect(e->rect(), st::windowBg);
+		if (isOver()) {
+			p.fillRect(e->rect(), st::windowBgOver);
+		}
+		p.setFont(st::normalFont);
+		p.setPen(st::windowFg);
+		p.drawText(
+			QRect(kPadding, 0, width() - 2 * kPadding, height()),
+			Qt::AlignLeft | Qt::AlignVCenter,
+			tr::lng_profile_notify_row(tr::now));
+		const auto muted = _peer->owner().notifySettings().isMuted(_peer);
+		p.setPen(st::windowSubTextFg);
+		p.drawText(
+			QRect(kPadding, 0, width() - 2 * kPadding, height()),
+			Qt::AlignRight | Qt::AlignVCenter,
+			muted
+				? tr::lng_profile_notify_off(tr::now)
+				: tr::lng_profile_notify_on(tr::now));
+	}
+
+private:
+	static constexpr auto kHeight = 40;
+	static constexpr auto kPadding = 16;
+
+	const not_null<PeerData*> _peer;
+
+};
 
 constexpr auto kMembersInlineMax = 5;
 
@@ -188,6 +249,11 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 			_topic,
 			_sublist,
 			origin);
+	}
+
+	if (!_savedMessages && !_topic && !_sublist) {
+		blocks.addSeparator();
+		blocks.add(object_ptr<NotifyRow>(result.data(), _peer));
 	}
 
 	const auto thirdColumn = (_controller->wrap() == Wrap::Side);
@@ -338,13 +404,9 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 		Ui::AddSkip(result.data(), skip);
 		return result;
 	}
-	blocks.addSeparator();
-	blocks.add(SetupChannelMembersAndManage(
-		_controller,
-		result.data(),
-		_peer));
-	blocks.addSeparator();
-	AddActionsBlocks(blocks, _controller, _peer);
+	if (tabs || bot) {
+		addTabsHost();
+	}
 	if ((_peer->isChat() || _peer->isMegagroup())
 		&& !_peer->isMonoforum()) {
 		auto shown = [&]() -> rpl::producer<bool> {
@@ -358,9 +420,14 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 		blocks.addSeparator();
 		blocks.add(makeMembersPart(result.data(), std::move(shown)));
 	}
-	if (tabs || bot) {
-		addTabsHost();
-	}
+	blocks.addSeparator();
+	blocks.add(SetupChannelMembersAndManage(
+		_controller,
+		result.data(),
+		_peer));
+	// Leave/join/report stay last, so the leave action is at the bottom.
+	blocks.addSeparator();
+	AddActionsBlocks(blocks, _controller, _peer);
 	Ui::AddSkip(result.data(), skip);
 	return result;
 }
