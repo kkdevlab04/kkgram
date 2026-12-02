@@ -100,6 +100,10 @@ public:
 	}
 
 	void setArchiveCollapsed(bool collapsed);
+
+	// Folder tree: section and forum-chat keys toggled from their default.
+	void setTreeCollapsed(QStringList keys);
+	[[nodiscard]] QStringList treeCollapsed() const;
 	[[nodiscard]] bool archiveCollapsed() const;
 	[[nodiscard]] rpl::producer<bool> archiveCollapsedChanges() const;
 
@@ -224,6 +228,7 @@ private:
 	bool _hadLegacyCallsPeerToPeerNobody = false;
 	Data::AutoDownload::Full _autoDownload;
 	rpl::variable<bool> _archiveCollapsed = false;
+	QStringList _treeCollapsed;
 	rpl::variable<bool> _archiveInMainMenu = false;
 	base::flat_map<ThreadId, MsgId> _hiddenPinnedMessages;
 	base::flat_map<PeerId, qint32> _subsectionTabsModes;

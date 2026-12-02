@@ -543,6 +543,7 @@ Widget::Widget(
 		std::move(fillPasscodeMenu));
 
 	setupMainMenuToggle();
+	setupFolderTree(controller);
 	setupShortcuts();
 	if (_stories) {
 		setupStories();
@@ -1592,6 +1593,34 @@ void Widget::setupMainMenuToggle() {
 			: &st::dialogsMenuToggleUnreadMuted;
 		_mainMenu.toggle->setIconOverride(icon, icon);
 	}, _mainMenu.toggle->lifetime());
+}
+
+void Widget::setupFolderTree(not_null<Window::SessionController*> controller) {
+	_tree = base::make_unique_q<TreeWidget>(this, controller);
+	const auto updateTree = [=] {
+		const auto shown = !_openedFolderOrForum.current()
+			&& _search->getLastText().isEmpty();
+		_tree->setVisible(shown);
+		_scroll->setVisible(!shown);
+	};
+	_scroll->geometryValue() | rpl::on_next([=](QRect rect) {
+		_tree->setGeometry(rect);
+	}, lifetime());
+	controller->activeChatsFilter() | rpl::on_next([=](FilterId filterId) {
+		_tree->setFilter(filterId);
+		updateTree();
+	}, lifetime());
+	rpl::merge(
+		_openedFolderOrForum.changes() | rpl::to_empty,
+		_search->changes() | rpl::to_empty,
+		session().changes().entryUpdates(
+			Data::EntryUpdate::Flag::Repaint) | rpl::to_empty,
+		session().data().chatsFilters().changed()
+	) | rpl::on_next([=] {
+		_tree->rebuild();
+		updateTree();
+	}, lifetime());
+	updateTree();
 }
 
 void Widget::setupStories() {

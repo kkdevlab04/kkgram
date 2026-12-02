@@ -36,6 +36,7 @@ SessionSettings::SessionSettings()
 
 QByteArray SessionSettings::serialize() const {
 	const auto autoDownload = _autoDownload.serialize();
+	const auto treeBytes = _treeCollapsed.join(QChar('\n')).toUtf8();
 	auto size = sizeof(qint32) // kVersionTag
 		+ sizeof(qint32) // kVersion
 		+ sizeof(qint32) // _selectorTab
@@ -102,6 +103,7 @@ QByteArray SessionSettings::serialize() const {
 		size += sizeof(quint64) + Serialize::stringSize(id.emoji());
 	}
 	size += sizeof(qint32); // _stashHintShowsCount
+	size += Serialize::bytearraySize(treeBytes);
 	size += sizeof(qint32);
 	for (const auto &auth : _unreviewed) {
 		if (auth.botId) {
@@ -212,6 +214,7 @@ QByteArray SessionSettings::serialize() const {
 			stream << quint64(id.custom()) << id.emoji();
 		}
 		stream << qint32(_stashHintShowsCount);
+		stream << treeBytes;
 		stream << qint32(bots);
 		for (const auto &auth : _unreviewed) {
 			if (auth.botId) {
@@ -304,6 +307,7 @@ void SessionSettings::addFromSerialized(
 	qint32 phoneNumberHidden = 0;
 	std::vector<Data::ReactionId> extraFavoriteReactions;
 	qint32 stashHintShowsCount = 0;
+	QStringList treeCollapsed;
 
 	stream >> versionTag;
 	if (versionTag == kVersionTag) {
@@ -790,6 +794,11 @@ void SessionSettings::addFromSerialized(
 		stream >> stashHintShowsCount;
 	}
 	if (!stream.atEnd()) {
+		QByteArray treeBytes;
+		stream >> treeBytes;
+		treeCollapsed = QString::fromUtf8(treeBytes).split(QChar('\n'), Qt::SkipEmptyParts);
+	}
+	if (!stream.atEnd()) {
 		auto count = qint32();
 		stream >> count;
 		if (count < 0 || count > stream.device()->bytesAvailable() / 32) {
@@ -883,6 +892,7 @@ void SessionSettings::addFromSerialized(
 	_phoneNumberHidden = (phoneNumberHidden == 1);
 	_extraFavoriteReactions = std::move(extraFavoriteReactions);
 	_stashHintShowsCount = stashHintShowsCount;
+	_treeCollapsed = treeCollapsed;
 
 	if (version < 2) {
 		app.setLastSeenWarningSeen(appLastSeenWarningSeen == 1);
@@ -975,6 +985,14 @@ rpl::producer<bool> SessionSettings::supportAllSearchResultsValue() const {
 
 void SessionSettings::setArchiveCollapsed(bool collapsed) {
 	_archiveCollapsed = collapsed;
+}
+
+void SessionSettings::setTreeCollapsed(QStringList keys) {
+	_treeCollapsed = std::move(keys);
+}
+
+QStringList SessionSettings::treeCollapsed() const {
+	return _treeCollapsed;
 }
 
 bool SessionSettings::archiveCollapsed() const {

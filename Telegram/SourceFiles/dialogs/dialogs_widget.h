@@ -11,6 +11,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_single_message_search.h"
 #include "base/timer.h"
 #include "dialogs/dialogs_key.h"
+#include "dialogs/dialogs_tree_widget.h"
 #include "mtproto/sender.h"
 #include "ui/controls/swipe_handler_data.h"
 #include "ui/effects/animations.h"
@@ -217,6 +218,7 @@ private:
 	void setupFrozenAccountBar();
 	void setupConnectingWidget();
 	void setupMainMenuToggle();
+	void setupFolderTree(not_null<Window::SessionController*> controller);
 	void setupMoreChatsBar();
 	void switchToChatsFilter(FilterId id);
 	[[nodiscard]] QPixmap grabForChatsFilterSlide();
@@ -389,6 +391,7 @@ private:
 	rpl::variable<FilterId> _chatsFilterForTopBarSuggestion;
 
 	object_ptr<Ui::ElasticScroll> _scroll;
+	base::unique_qptr<TreeWidget> _tree;
 	Ui::VerticalLayout *_innerList = nullptr;
 	InnerWidget *_inner = nullptr;
 	std::unique_ptr<Suggestions> _suggestions;

@@ -932,6 +932,8 @@ PRIVATE
     dialogs/dialogs_inner_widget.cpp
     dialogs/dialogs_inner_widget.h
     dialogs/dialogs_inner_widget_accessibility.cpp
+    dialogs/dialogs_tree_widget.cpp
+    dialogs/dialogs_tree_widget.h
     dialogs/dialogs_inner_widget_accessibility.h
     dialogs/dialogs_key.cpp
     dialogs/dialogs_key.h
