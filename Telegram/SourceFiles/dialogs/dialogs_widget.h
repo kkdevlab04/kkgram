@@ -391,7 +391,8 @@ private:
 	rpl::variable<FilterId> _chatsFilterForTopBarSuggestion;
 
 	object_ptr<Ui::ElasticScroll> _scroll;
-	base::unique_qptr<TreeWidget> _tree;
+	base::unique_qptr<Ui::ElasticScroll> _treeScroll;
+	QPointer<TreeWidget> _tree;
 	Ui::VerticalLayout *_innerList = nullptr;
 	InnerWidget *_inner = nullptr;
 	std::unique_ptr<Suggestions> _suggestions;

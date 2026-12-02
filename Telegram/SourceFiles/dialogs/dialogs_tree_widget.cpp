@@ -15,10 +15,18 @@
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
 #include "ui/painter.h"
+#include "ui/widgets/menu/menu_add_action_callback_factory.h"
+#include "ui/widgets/popup_menu.h"
+#include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
+#include "styles/style_chat.h" // popupMenuExpandedSeparator
 #include "styles/style_dialogs.h"
 
+#include <QtGui/QContextMenuEvent>
+#include <QtGui/QKeyEvent>
 #include <QtGui/QMouseEvent>
+
+#include <algorithm>
 
 namespace Dialogs {
 namespace {
@@ -176,8 +184,90 @@ void TreeWidget::rebuild() {
 			}
 		}
 	}
+	if (_selected >= int(_lines.size())) {
+		_selected = -1;
+	}
 	resize(width(), int(_lines.size()) * kRowHeight);
 	update();
+}
+
+void TreeWidget::moveSelection(int delta) {
+	if (_lines.empty()) {
+		return;
+	}
+	const auto last = int(_lines.size()) - 1;
+	_selected = (_selected < 0)
+		? (delta > 0 ? 0 : last)
+		: std::clamp(_selected + delta, 0, last);
+	update();
+}
+
+void TreeWidget::openLine(int index) {
+	if (index < 0 || index >= int(_lines.size())) {
+		return;
+	}
+	const auto &line = _lines[index];
+	if (line.kind == Kind::Section) {
+		toggleCollapsed(line.key);
+	} else if (line.thread) {
+		_controller->showThread(not_null(line.thread));
+	}
+}
+
+bool TreeWidget::processKey(QKeyEvent *e) {
+	switch (e->key()) {
+	case Qt::Key_Down:
+		moveSelection(1);
+		return true;
+	case Qt::Key_Up:
+		moveSelection(-1);
+		return true;
+	case Qt::Key_Return:
+	case Qt::Key_Enter:
+		if (_selected < 0) {
+			return false;
+		}
+		openLine(_selected);
+		return true;
+	default:
+		return false;
+	}
+}
+
+QRect TreeWidget::selectedRect() const {
+	return (_selected < 0)
+		? QRect()
+		: QRect(0, _selected * kRowHeight, width(), kRowHeight);
+}
+
+void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
+	const auto fromMouse = (e->reason() == QContextMenuEvent::Mouse);
+	const auto index = fromMouse ? lineIndexAt(e->pos()) : _selected;
+	if (index < 0
+		|| _lines[index].kind == Kind::Section
+		|| !_lines[index].thread) {
+		return;
+	}
+	_selected = index;
+	update();
+
+	_menu = nullptr;
+	_menu = base::make_unique_q<Ui::PopupMenu>(
+		this,
+		st::popupMenuExpandedSeparator);
+	const auto addAction = Ui::Menu::CreateAddActionCallback(_menu);
+	Window::FillDialogsEntryMenu(
+		_controller,
+		Dialogs::EntryState{
+			.key = Dialogs::Key(not_null(_lines[index].thread)),
+			.section = Dialogs::EntryState::Section::ContextMenu,
+			.filterId = _filterId,
+		},
+		addAction);
+	const auto pos = fromMouse
+		? e->globalPos()
+		: mapToGlobal(QPoint(width() / 2, (index + 1) * kRowHeight));
+	_menu->popup(pos);
 }
 
 int TreeWidget::lineIndexAt(QPoint position) const {
@@ -204,19 +294,19 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 	if (index < 0 || e->button() != Qt::LeftButton) {
 		return;
 	}
+	_selected = index;
 	const auto line = _lines[index];
-	if (line.kind == Kind::Section) {
-		toggleCollapsed(line.key);
-		return;
-	}
 	const auto toggleLeft = kPadding + line.depth * kIndent;
-	if (line.expandable && e->pos().x() < toggleLeft + kToggleWidth) {
+	if (line.kind != Kind::Section
+		&& line.expandable
+		&& e->pos().x() >= toggleLeft + kToggleWidth) {
+		openLine(index);
+	} else if (line.kind == Kind::Section || line.expandable) {
 		toggleCollapsed(line.key);
-		return;
+	} else {
+		openLine(index);
 	}
-	if (line.thread) {
-		_controller->showThread(not_null(line.thread));
-	}
+	update();
 }
 
 void TreeWidget::paintEvent(QPaintEvent *e) {
@@ -232,7 +322,9 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 		const auto &line = _lines[i];
 		const auto top = i * kRowHeight;
 		const auto rect = QRect(0, top, width(), kRowHeight);
-		if (i == _hovered) {
+		if (i == _selected) {
+			p.fillRect(rect, st::dialogsBgActive);
+		} else if (i == _hovered) {
 			p.fillRect(rect, st::dialogsBgOver);
 		}
 		const auto left = kPadding + line.depth * kIndent;

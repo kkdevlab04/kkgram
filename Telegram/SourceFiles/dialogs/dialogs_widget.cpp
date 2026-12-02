@@ -1596,15 +1596,20 @@ void Widget::setupMainMenuToggle() {
 }
 
 void Widget::setupFolderTree(not_null<Window::SessionController*> controller) {
-	_tree = base::make_unique_q<TreeWidget>(this, controller);
+	_treeScroll = base::make_unique_q<Ui::ElasticScroll>(this);
+	_tree = _treeScroll->setOwnedWidget(
+		object_ptr<TreeWidget>(_treeScroll.get(), controller));
 	const auto updateTree = [=] {
 		const auto shown = !_openedFolderOrForum.current()
 			&& _search->getLastText().isEmpty();
-		_tree->setVisible(shown);
+		_treeScroll->setVisible(shown);
 		_scroll->setVisible(!shown);
 	};
 	_scroll->geometryValue() | rpl::on_next([=](QRect rect) {
-		_tree->setGeometry(rect);
+		_treeScroll->setGeometry(rect);
+	}, lifetime());
+	_treeScroll->widthValue() | rpl::on_next([=](int width) {
+		_tree->resize(width, _tree->height());
 	}, lifetime());
 	controller->activeChatsFilter() | rpl::on_next([=](FilterId filterId) {
 		_tree->setFilter(filterId);
@@ -4968,6 +4973,12 @@ RowDescriptor Widget::resolveChatPrevious(RowDescriptor from) const {
 }
 
 void Widget::keyPressEvent(QKeyEvent *e) {
+	if (_tree && _tree->isVisible() && _tree->processKey(e)) {
+		if (const auto rect = _tree->selectedRect(); !rect.isNull()) {
+			_treeScroll->scrollToY(rect.top(), rect.bottom());
+		}
+		return;
+	}
 	if (e->key() == Qt::Key_Escape) {
 		escape();
 		//if (_openedForum) {
