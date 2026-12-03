@@ -139,9 +139,12 @@ void TreeWidget::moveToFolder(
 		validator.add(to);
 	}
 	// Never take the chat out of its folder unless the new one really has it.
-	const auto &list = _controller->session().data().chatsFilters().list();
-	const auto i = ranges::find(list, to, &Data::ChatFilter::id);
-	if (i == end(list) || !i->contains(history) || !from) {
+	const auto contains = [&](FilterId id) {
+		const auto &list = _controller->session().data().chatsFilters().list();
+		const auto i = ranges::find(list, id, &Data::ChatFilter::id);
+		return (i != end(list)) && i->contains(history);
+	};
+	if (!contains(to) || !from || !contains(from)) {
 		return;
 	} else if (!validator.canRemove(from)) {
 		_controller->showToast(
@@ -270,24 +273,57 @@ void TreeWidget::rebuild() {
 		}
 	};
 
-	// "All chats" view: the bots this account owns, gathered in one place.
-	if (!_filterId && !_ownBots.empty()) {
-		const auto key = SectionKey(0, "m");
+	// The one bot folder: named "bot", else the first folder holding only bots.
+	const auto botFolder = [&] {
+		auto onlyBots = FilterId(0);
+		for (const auto &filter : filters.list()) {
+			const auto id = filter.id();
+			if (!id) {
+				continue;
+			}
+			const auto title = filter.title().text.text.trimmed().toLower();
+			if (title == u"bot"_q || title == u"bots"_q || title == u"봇"_q) {
+				return id;
+			}
+			const auto &rows = filters.chatsList(id)->indexed()->all();
+			auto count = 0;
+			auto bots = 0;
+			for (const auto row : rows) {
+				if (const auto history = row->key().entry()->asHistory()) {
+					++count;
+					bots += history->peer->isBot() ? 1 : 0;
+				}
+			}
+			if (!onlyBots && count && count == bots) {
+				onlyBots = id;
+			}
+		}
+		return onlyBots;
+	}();
+	const auto addGroup = [&](
+			FilterId filterId,
+			const char *kind,
+			const QString &title,
+			const std::vector<Line> &lines) {
+		if (lines.empty()) {
+			return;
+		}
+		const auto key = SectionKey(filterId, kind);
 		const auto collapsed = isCollapsed(key);
 		_lines.push_back({
 			.kind = Kind::Section,
-			.depth = 0,
-			.text = u"내 봇"_q,
+			.depth = 1,
+			.text = title,
 			.key = key,
+			.filterId = filterId,
 			.expandable = true,
 			.expanded = !collapsed,
 		});
 		if (!collapsed) {
-			for (const auto &id : _ownBots) {
-				addChat(data.history(id), 0, _lines);
-			}
+			_lines.insert(end(_lines), begin(lines), end(lines));
 		}
-	}
+	};
+
 	for (const auto filterId : folders) {
 		const auto folderTitle = [&] {
 			for (const auto &filter : filters.list()) {
@@ -319,39 +355,33 @@ void TreeWidget::rebuild() {
 		const auto &rows = filters.chatsList(filterId)->indexed()->all();
 		auto chats = std::vector<Line>();
 		auto bots = std::vector<Line>();
+		const auto isBotFolder = (filterId && filterId == botFolder);
 		for (const auto row : rows) {
 			if (const auto history = row->key().entry()->asHistory()) {
-				addChat(
-					history,
-					filterId,
-					history->peer->isBot() ? bots : chats);
+				const auto bot = history->peer->isBot();
+				if (!isBotFolder
+					|| !bot
+					|| !ranges::contains(_ownBots, history->peer->id)) {
+					addChat(history, filterId, bot ? bots : chats);
+				}
 			}
 		}
 		for (const auto &line : chats) {
 			_lines.push_back(line);
 		}
-		if (chats.empty()) {
+		if (isBotFolder) {
+			// Every owned bot sits here, even one not added to the folder.
+			auto own = std::vector<Line>();
+			for (const auto &id : _ownBots) {
+				addChat(data.history(id), filterId, own);
+			}
+			addGroup(filterId, "m", u"내 봇"_q, own);
+			addGroup(filterId, "o", u"외부 봇"_q, bots);
+		} else if (chats.empty()) {
 			// A folder of bots only needs no BOT sub-section.
-			for (const auto &line : bots) {
-				_lines.push_back(line);
-			}
-		} else if (!bots.empty()) {
-			const auto botKey = SectionKey(filterId, "b");
-			const auto botCollapsed = isCollapsed(botKey);
-			_lines.push_back({
-				.kind = Kind::Section,
-				.depth = 1,
-				.text = u"BOT"_q,
-				.key = botKey,
-				.filterId = filterId,
-				.expandable = true,
-				.expanded = !botCollapsed,
-			});
-			if (!botCollapsed) {
-				for (const auto &line : bots) {
-					_lines.push_back(line);
-				}
-			}
+			_lines.insert(end(_lines), begin(bots), end(bots));
+		} else {
+			addGroup(filterId, "b", u"BOT"_q, bots);
 		}
 	}
 	if (_selected >= int(_lines.size())) {
