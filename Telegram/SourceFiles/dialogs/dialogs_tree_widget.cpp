@@ -362,7 +362,7 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 		} else {
 			toggleCollapsed(line.key);
 		}
-	} else if (line.kind == Kind::Chat && x >= left && x < left + kIconWidth) {
+	} else if (line.kind == Kind::Chat && x >= left + kIndent && x < left + kIndent + kIconWidth) {
 		openIconMenu(line.iconKey);
 	} else if (line.expandable && x >= width() - kPadding - kToggleWidth - 4) {
 		toggleCollapsed(line.key);
@@ -410,7 +410,7 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 		if (!line.topicIcon.isNull()) {
 			p.drawImage(
 				QRect(
-					left + (kIconWidth - kTopicIconSize) / 2,
+					left + kIndent + (kIconWidth - kTopicIconSize) / 2,
 					top + (kRowHeight - kTopicIconSize) / 2,
 					kTopicIconSize,
 					kTopicIconSize),
@@ -420,7 +420,7 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 		if (!icon.isEmpty()) {
 			p.setFont(st::dialogsTextFont);
 			p.drawText(
-				QRect(left, top, kIconWidth, kRowHeight),
+				QRect(left + kIndent, top, kIconWidth, kRowHeight),
 				Qt::AlignCenter,
 				icon);
 		}
@@ -433,7 +433,7 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 				line.expanded ? u"▾"_q : u"▸"_q);
 		}
 		// Names line up under the folder name, past the folder icon slot.
-		const auto nameLeft = kPadding + kIconWidth + line.depth * kIndent;
+		const auto nameLeft = kPadding + kIconWidth + (line.depth + 1) * kIndent;
 
 		// Unread count or mention marker on the right edge.
 		auto right = width() - kPadding - (line.expandable ? kToggleWidth + 4 : 0);
