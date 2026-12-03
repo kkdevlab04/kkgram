@@ -193,6 +193,7 @@ void TreeWidget::rebuild() {
 				line.expandable = true;
 				line.expanded = isCollapsed(line.key);
 			}
+			line.iconKey = u"c:%1"_q.arg(peer->id.value);
 			(peer->isBot() ? bots : chats).push_back(line);
 
 			// Forum topics: shown under the chat only when it is expanded.
@@ -207,6 +208,7 @@ void TreeWidget::rebuild() {
 						.kind = Kind::Topic,
 						.depth = 2,
 						.text = topic->title(),
+						.iconKey = u"t:%1:%2"_q.arg(peer->id.value).arg(topic->rootId().bare),
 						.unread = topic->chatListBadgesState().unreadCounter,
 						.mention = topic->chatListBadgesState().mention,
 						.thread = topic,
@@ -349,18 +351,17 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 	}
 	_selected = index;
 	const auto line = _lines[index];
-	if (line.kind == Kind::Section
-		&& line.key.startsWith(u"f:"_q)
-		&& e->pos().x() < kPadding + kIconWidth) {
-		openIconMenu(line.key);
-		return;
-	}
-	const auto toggleLeft = kPadding + line.depth * kIndent;
-	if (line.kind != Kind::Section
-		&& line.expandable
-		&& e->pos().x() >= toggleLeft + kToggleWidth) {
-		openLine(index);
-	} else if (line.kind == Kind::Section || line.expandable) {
+	const auto x = e->pos().x();
+	const auto left = kPadding + line.depth * kIndent;
+	if (line.kind == Kind::Section) {
+		if (line.key.startsWith(u"f:"_q) && x < kPadding + kIconWidth) {
+			openIconMenu(line.key);
+		} else {
+			toggleCollapsed(line.key);
+		}
+	} else if (x >= left && x < left + kIconWidth) {
+		openIconMenu(line.iconKey);
+	} else if (line.expandable && x >= width() - kPadding - kToggleWidth - 4) {
 		toggleCollapsed(line.key);
 	} else {
 		openLine(index);
@@ -403,19 +404,27 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 			continue;
 		}
 
+		const auto icon = iconOf(line.iconKey);
+		if (!icon.isEmpty()) {
+			p.setFont(st::dialogsTextFont);
+			p.drawText(
+				QRect(left, top, kIconWidth, kRowHeight),
+				Qt::AlignCenter,
+				icon);
+		}
 		if (line.expandable) {
 			p.setFont(st::dialogsTextFont);
 			p.setPen(st::dialogsTextFg);
 			p.drawText(
-				QRect(left, top, kToggleWidth, kRowHeight),
-				Qt::AlignLeft | Qt::AlignVCenter,
+				QRect(width() - kPadding - kToggleWidth, top, kToggleWidth, kRowHeight),
+				Qt::AlignRight | Qt::AlignVCenter,
 				line.expanded ? u"▾"_q : u"▸"_q);
 		}
 		// Names line up under the folder name, past the folder icon slot.
 		const auto nameLeft = kPadding + kIconWidth + line.depth * kIndent;
 
 		// Unread count or mention marker on the right edge.
-		auto right = width() - kPadding;
+		auto right = width() - kPadding - (line.expandable ? kToggleWidth + 4 : 0);
 		if (line.mention || line.unread > 0) {
 			const auto label = line.mention
 				? u"@"_q

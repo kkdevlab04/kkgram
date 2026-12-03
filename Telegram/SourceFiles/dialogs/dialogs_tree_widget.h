@@ -59,6 +59,7 @@ private:
 		int depth = 0;
 		QString text;
 		QString key; // Collapse key for Section and expandable Chat rows.
+		QString iconKey; // Icon key for Chat and Topic rows.
 		bool expandable = false;
 		bool expanded = false;
 		int unread = 0;
