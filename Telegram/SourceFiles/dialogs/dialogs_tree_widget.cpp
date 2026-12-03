@@ -352,7 +352,8 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 	const auto line = _lines[index];
 	const auto x = e->pos().x();
 	const auto left = kPadding + line.depth * kIndent;
-	const auto nameLeft = kPadding + kIconWidth + (line.depth + 1) * kIndent;
+	const auto nameLeft = kPadding + kIconWidth + (line.depth + 1) * kIndent
+			- (line.kind == Kind::Topic ? st::defaultForumTopicIcon.size + 2 : 0);
 	if (line.kind == Kind::Section) {
 		if (line.key.startsWith(u"f:"_q) && x < kPadding + kIconWidth) {
 			openIconMenu(line.key);
@@ -404,7 +405,8 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 			continue;
 		}
 
-		const auto nameLeft = kPadding + kIconWidth + (line.depth + 1) * kIndent;
+		const auto nameLeft = kPadding + kIconWidth + (line.depth + 1) * kIndent
+			- (line.kind == Kind::Topic ? st::defaultForumTopicIcon.size + 2 : 0);
 		const auto icon = iconOf(line.iconKey);
 		if (!icon.isEmpty()) {
 			p.setFont(st::dialogsTextFont);
