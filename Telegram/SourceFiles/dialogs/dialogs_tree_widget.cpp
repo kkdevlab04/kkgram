@@ -411,7 +411,8 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 				Qt::AlignLeft | Qt::AlignVCenter,
 				line.expanded ? u"▾"_q : u"▸"_q);
 		}
-		const auto nameLeft = left + (line.expandable ? kToggleWidth : 0);
+		// Names line up under the folder name, past the folder icon slot.
+		const auto nameLeft = kPadding + kIconWidth + line.depth * kIndent;
 
 		// Unread count or mention marker on the right edge.
 		auto right = width() - kPadding;
