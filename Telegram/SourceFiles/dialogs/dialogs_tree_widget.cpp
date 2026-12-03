@@ -13,6 +13,7 @@
 #include "dialogs/dialogs_row.h"
 #include "dialogs/dialogs_key.h"
 #include "main/main_session.h"
+#include "lang/lang_keys.h"
 #include "main/main_session_settings.h"
 #include "ui/painter.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
@@ -24,6 +25,7 @@
 
 #include <QtGui/QContextMenuEvent>
 #include <QtGui/QKeyEvent>
+#include <QtGui/QCursor>
 #include <QtGui/QMouseEvent>
 
 #include <algorithm>
@@ -36,6 +38,13 @@ constexpr auto kIndent = 14;
 constexpr auto kPadding = 12;
 constexpr auto kToggleWidth = 14;
 constexpr auto kBadgeHeight = 18;
+constexpr auto kIconWidth = 22;
+
+// Icons a folder section can be marked with, picked from its header.
+const auto kIcons = QStringList{
+	u"📁"_q, u"💼"_q, u"🏠"_q, u"🤖"_q, u"📌"_q, u"⭐"_q,
+	u"📢"_q, u"💬"_q, u"🔔"_q, u"🗂"_q, u"✅"_q, u"🔒"_q,
+};
 
 [[nodiscard]] QString ExpandKey(PeerId peerId) {
 	return u"x:%1"_q.arg(peerId.value);
@@ -74,9 +83,48 @@ void TreeWidget::toggleCollapsed(const QString &key) {
 	} else {
 		_collapsed.push_back(key);
 	}
+	saveState();
+	rebuild();
+}
+
+void TreeWidget::saveState() {
 	_controller->session().settings().setTreeCollapsed(_collapsed);
 	_controller->session().saveSettingsDelayed();
+}
+
+QString TreeWidget::iconOf(const QString &key) const {
+	const auto prefix = u"i:%1="_q.arg(key);
+	for (const auto &entry : _collapsed) {
+		if (entry.startsWith(prefix)) {
+			return entry.mid(prefix.size());
+		}
+	}
+	return QString();
+}
+
+void TreeWidget::setIcon(const QString &key, const QString &icon) {
+	const auto prefix = u"i:%1="_q.arg(key);
+	_collapsed.removeIf([&](const QString &entry) {
+		return entry.startsWith(prefix);
+	});
+	if (!icon.isEmpty()) {
+		_collapsed.push_back(prefix + icon);
+	}
+	saveState();
 	rebuild();
+}
+
+void TreeWidget::openIconMenu(const QString &key) {
+	_menu = nullptr;
+	_menu = base::make_unique_q<Ui::PopupMenu>(
+		this,
+		st::popupMenuExpandedSeparator);
+	const auto addAction = Ui::Menu::CreateAddActionCallback(_menu);
+	for (const auto &icon : kIcons) {
+		addAction(icon, [=] { setIcon(key, icon); }, nullptr);
+	}
+	addAction(u"✕"_q, [=] { setIcon(key, QString()); }, nullptr);
+	_menu->popup(QCursor::pos());
 }
 
 void TreeWidget::rebuild() {
@@ -98,10 +146,13 @@ void TreeWidget::rebuild() {
 		const auto folderTitle = [&] {
 			for (const auto &filter : filters.list()) {
 				if (filter.id() == filterId) {
-					return filter.title().text.text;
+					const auto title = filter.title().text.text;
+					return title.isEmpty()
+						? tr::lng_filters_all(tr::now)
+						: title;
 				}
 			}
-			return QString();
+			return tr::lng_filters_all(tr::now);
 		}();
 		const auto folderKey = SectionKey(filterId, "f");
 		const auto folderCollapsed = isCollapsed(folderKey);
@@ -187,7 +238,9 @@ void TreeWidget::rebuild() {
 	if (_selected >= int(_lines.size())) {
 		_selected = -1;
 	}
-	resize(width(), int(_lines.size()) * kRowHeight);
+	// Fill the whole scroll viewport, so the empty space below rows is not black.
+	const auto viewport = parentWidget() ? parentWidget()->height() : 0;
+	resize(width(), std::max(int(_lines.size()) * kRowHeight, viewport));
 	update();
 }
 
@@ -296,6 +349,12 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 	}
 	_selected = index;
 	const auto line = _lines[index];
+	if (line.kind == Kind::Section
+		&& line.key.startsWith(u"f:"_q)
+		&& e->pos().x() < kPadding + kIconWidth) {
+		openIconMenu(line.key);
+		return;
+	}
 	const auto toggleLeft = kPadding + line.depth * kIndent;
 	if (line.kind != Kind::Section
 		&& line.expandable
@@ -332,8 +391,13 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 		if (line.kind == Kind::Section) {
 			p.setFont(st::semiboldFont);
 			p.setPen(st::dialogsNameFg);
+			const auto icon = iconOf(line.key);
 			p.drawText(
-				QRect(left, top, width() - left, kRowHeight),
+				QRect(left, top, kIconWidth, kRowHeight),
+				Qt::AlignCenter,
+				icon.isEmpty() ? u"+"_q : icon);
+			p.drawText(
+				QRect(left + kIconWidth, top, width() - left - kIconWidth, kRowHeight),
 				Qt::AlignLeft | Qt::AlignVCenter,
 				(line.expanded ? u"▾ "_q : u"▸ "_q) + line.text);
 			continue;

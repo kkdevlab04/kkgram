@@ -71,6 +71,10 @@ private:
 	void toggleCollapsed(const QString &key);
 	void moveSelection(int delta);
 	void openLine(int index);
+	void saveState();
+	[[nodiscard]] QString iconOf(const QString &key) const;
+	void setIcon(const QString &key, const QString &icon);
+	void openIconMenu(const QString &key);
 
 	const not_null<Window::SessionController*> _controller;
 	FilterId _filterId = 0;

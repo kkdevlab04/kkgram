@@ -1597,7 +1597,7 @@ void Widget::setupMainMenuToggle() {
 
 void Widget::setupFolderTree(not_null<Window::SessionController*> controller) {
 	_treeScroll = base::make_unique_q<Ui::ElasticScroll>(this);
-	_tree = _treeScroll->setOwnedWidget(
+	_tree =_treeScroll->setOwnedWidget(
 		object_ptr<TreeWidget>(_treeScroll.get(), controller));
 	const auto updateTree = [=] {
 		const auto shown = !_openedFolderOrForum.current()
@@ -1623,8 +1623,9 @@ void Widget::setupFolderTree(not_null<Window::SessionController*> controller) {
 			updateTreeGeometry();
 		}, lifetime());
 	}
-	_treeScroll->widthValue() | rpl::on_next([=](int width) {
-		_tree->resize(width, _tree->height());
+	_treeScroll->sizeValue() | rpl::on_next([=](QSize size) {
+		_tree->resize(size.width(), _tree->height());
+		_tree->rebuild();
 	}, lifetime());
 	controller->activeChatsFilter() | rpl::on_next([=](FilterId filterId) {
 		_tree->setFilter(filterId);
