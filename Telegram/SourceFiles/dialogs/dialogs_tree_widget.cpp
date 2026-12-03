@@ -39,7 +39,6 @@ constexpr auto kPadding = 12;
 constexpr auto kToggleWidth = 14;
 constexpr auto kBadgeHeight = 18;
 constexpr auto kIconWidth = 22;
-constexpr auto kTopicIconSize = 16;
 
 // Icons a folder section can be marked with, picked from its header.
 const auto kIcons = QStringList{
@@ -209,9 +208,10 @@ void TreeWidget::rebuild() {
 						.kind = Kind::Topic,
 						.depth = 4,
 						.text = topic->title(),
-						.topicIcon = Data::ForumTopicIconBackground(
-							topic->colorId(),
-							kTopicIconSize),
+						.topicIcon = Data::ForumTopicIconFrame(
+								topic->colorId(),
+								topic->title(),
+								st::defaultForumTopicIcon),
 						.unread = topic->chatListBadgesState().unreadCounter,
 						.mention = topic->chatListBadgesState().mention,
 						.thread = topic,
@@ -412,10 +412,10 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 		if (!line.topicIcon.isNull()) {
 			p.drawImage(
 				QRect(
-					nameLeft - kTopicIconSize - 2,
-					top + (kRowHeight - kTopicIconSize) / 2,
-					kTopicIconSize,
-					kTopicIconSize),
+					nameLeft - line.topicIcon.width() - 2,
+					top + (kRowHeight - line.topicIcon.height()) / 2,
+					line.topicIcon.width(),
+					line.topicIcon.height()),
 				line.topicIcon);
 		}
 		const auto icon = iconOf(line.iconKey);
