@@ -207,7 +207,7 @@ void TreeWidget::rebuild() {
 					}
 					target.push_back({
 						.kind = Kind::Topic,
-						.depth = 2,
+						.depth = 4,
 						.text = topic->title(),
 						.topicIcon = Data::ForumTopicIconBackground(
 							topic->colorId(),
