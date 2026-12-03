@@ -7,6 +7,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_element.h"
 
+#include "history/view/history_view_text_zoom.h"
+#include "settings.h"
+
+#include <QtCore/QFile>
+#include <set>
+
 #include "api/api_transcribes.h"
 #include "apiwrap.h"
 #include "base/unixtime.h"
@@ -517,6 +523,89 @@ int KeyboardStyle::minButtonWidth(
 }
 
 } // namespace
+
+namespace {
+
+constexpr auto kTextZoomMin = -4;
+constexpr auto kTextZoomMax = 8;
+
+[[nodiscard]] std::set<Element*> &AliveElements() {
+	static auto result = std::set<Element*>();
+	return result;
+}
+
+[[nodiscard]] QString TextZoomPath() {
+	return cWorkingDir() + u"tdata/kk_text_zoom"_q;
+}
+
+void ApplyTextZoom(int zoom) {
+	static const auto Original = st::messageTextStyle.font;
+	// The generated style is a mutable global, only exposed as const.
+	const_cast<style::TextStyle&>(st::messageTextStyle).font = zoom
+		? style::font(
+			Original->size() + style::ConvertScale(zoom),
+			Original->flags(),
+			Original->family())
+		: Original;
+}
+
+[[nodiscard]] rpl::variable<int> &TextZoomState() {
+	static auto result = rpl::variable<int>();
+	static const auto loaded = [] {
+		auto file = QFile(TextZoomPath());
+		if (file.open(QIODevice::ReadOnly)) {
+			result = std::clamp(
+				file.readAll().trimmed().toInt(),
+				kTextZoomMin,
+				kTextZoomMax);
+		}
+		ApplyTextZoom(result.current());
+		return true;
+	}();
+	return result;
+}
+
+} // namespace
+
+int TextZoom() {
+	return TextZoomState().current();
+}
+
+rpl::producer<int> TextZoomChanges() {
+	return TextZoomState().changes();
+}
+
+void ChangeTextZoom(int delta) {
+	auto &state = TextZoomState();
+	const auto next = std::clamp(
+		state.current() + delta,
+		kTextZoomMin,
+		kTextZoomMax);
+	if (next == state.current()) {
+		return;
+	}
+	ApplyTextZoom(next);
+
+	// Re-layout may create or destroy views, so walk a copy and re-check.
+	auto &alive = AliveElements();
+	const auto views = std::vector<Element*>(begin(alive), end(alive));
+	for (const auto view : views) {
+		if (alive.contains(view) && !view->data()->isService()) {
+			view->itemTextUpdated();
+		}
+	}
+	for (const auto view : views) {
+		if (alive.contains(view) && !view->data()->isService()) {
+			view->history()->owner().requestItemResize(view->data());
+		}
+	}
+	state = next;
+
+	auto file = QFile(TextZoomPath());
+	if (file.open(QIODevice::WriteOnly)) {
+		file.write(QByteArray::number(next));
+	}
+}
 
 std::unique_ptr<Ui::PathShiftGradient> MakePathShiftGradient(
 		not_null<const Ui::ChatStyle*> st,
@@ -1259,6 +1348,8 @@ Element::Element(
 		: Flag())
 	| (countIsTopicRootReply() ? Flag::TopicRootReply : Flag()))
 , _context(delegate->elementContext()) {
+	TextZoomState(); // The saved size applies before the first layout.
+	AliveElements().insert(this);
 	history()->owner().registerItemView(this);
 	if (data->isTtlCoveredMedia()) {
 		AddComponents(TtlPaintState::Bit());
@@ -3610,6 +3701,7 @@ QPoint Element::mediaTopLeft() const {
 }
 
 Element::~Element() {
+	AliveElements().erase(this);
 	ClickHandler::clearActive(this);
 	setReactions(nullptr);
 
