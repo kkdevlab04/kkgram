@@ -1605,9 +1605,24 @@ void Widget::setupFolderTree(not_null<Window::SessionController*> controller) {
 		_treeScroll->setVisible(shown);
 		_scroll->setVisible(!shown);
 	};
-	_scroll->geometryValue() | rpl::on_next([=](QRect rect) {
+	// The tree starts below the stories strip, which stays visible above it.
+	const auto updateTreeGeometry = [=] {
+		auto rect = _scroll->geometry();
+		if (_stories && !_stories->empty() && !_stories->isHidden()) {
+			const auto bottom
+				= _stories->collapsedGeometryCurrent().geometry.bottom() + 1;
+			rect.setTop(std::max(rect.top(), bottom));
+		}
 		_treeScroll->setGeometry(rect);
+	};
+	_scroll->geometryValue() | rpl::on_next([=](QRect) {
+		updateTreeGeometry();
 	}, lifetime());
+	if (_stories) {
+		_stories->collapsedGeometryChanged() | rpl::on_next([=] {
+			updateTreeGeometry();
+		}, lifetime());
+	}
 	_treeScroll->widthValue() | rpl::on_next([=](int width) {
 		_tree->resize(width, _tree->height());
 	}, lifetime());
