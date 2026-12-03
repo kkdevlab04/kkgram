@@ -1,8 +1,6 @@
 // Left-column folder tree: folder sections, BOT subsections, forum topics.
 #include "dialogs/dialogs_tree_widget.h"
 
-#include "base/event_filter.h"
-
 #include "data/data_chat_filters.h"
 #include "data/data_forum.h"
 #include "data/data_forum_topic.h"
@@ -25,7 +23,6 @@
 #include "styles/style_chat.h" // popupMenuExpandedSeparator
 #include "styles/style_dialogs.h"
 
-#include <QtCore/QCoreApplication>
 #include <QtGui/QContextMenuEvent>
 #include <QtGui/QKeyEvent>
 #include <QtGui/QCursor>
@@ -36,18 +33,17 @@
 namespace Dialogs {
 namespace {
 
+// Plain pixel values, passed through Scaled() to follow the interface scale.
 constexpr auto kRowHeight = 30;
-
-QFont zoomedFont(const style::font &font, int zoom) {
-	auto result = QFont(font);
-	result.setPixelSize(font->size() + zoom);
-	return result;
-}
 constexpr auto kIndent = 14;
 constexpr auto kPadding = 12;
 constexpr auto kToggleWidth = 14;
 constexpr auto kBadgeHeight = 18;
 constexpr auto kIconWidth = 22;
+
+[[nodiscard]] int Scaled(int value) {
+	return style::ConvertScale(value);
+}
 
 // Icons a folder section can be marked with, picked from its header.
 const auto kIcons = QStringList{
@@ -72,40 +68,6 @@ TreeWidget::TreeWidget(
 , _controller(controller) {
 	setMouseTracking(true);
 	_collapsed = _controller->session().settings().treeCollapsed();
-	for (const auto &entry : std::as_const(_collapsed)) {
-		if (entry.startsWith(u"z:"_q)) {
-			_zoom = std::clamp(entry.mid(2).toInt(), -4, 8);
-		}
-	}
-	// App-wide, so Ctrl +/- works while the message field has focus.
-	base::install_event_filter(this, QCoreApplication::instance(), [=](
-			not_null<QEvent*> e) {
-		if (e->type() != QEvent::KeyPress
-			|| !isVisible()
-			|| !window()->isActiveWindow()) {
-			return base::EventFilterResult::Continue;
-		}
-		const auto key = static_cast<QKeyEvent*>(e.get());
-		const auto minus = (key->key() == Qt::Key_Minus);
-		if (!(key->modifiers() & Qt::ControlModifier)
-			|| (!minus
-				&& key->key() != Qt::Key_Plus
-				&& key->key() != Qt::Key_Equal)) {
-			return base::EventFilterResult::Continue;
-		}
-		zoom(minus ? -1 : 1);
-		return base::EventFilterResult::Cancel;
-	});
-	rebuild();
-}
-
-void TreeWidget::zoom(int delta) {
-	_zoom = std::clamp(_zoom + delta, -4, 8);
-	_collapsed.removeIf([](const QString &entry) {
-		return entry.startsWith(u"z:"_q);
-	});
-	_collapsed.push_back(u"z:%1"_q.arg(_zoom));
-	saveState();
 	rebuild();
 }
 
@@ -284,7 +246,7 @@ void TreeWidget::rebuild() {
 	}
 	// Fill the whole scroll viewport, so the empty space below rows is not black.
 	const auto viewport = parentWidget() ? parentWidget()->height() : 0;
-	resize(width(), std::max(int(_lines.size()) * rowHeight(), viewport));
+	resize(width(), std::max(int(_lines.size()) * Scaled(kRowHeight), viewport));
 	update();
 }
 
@@ -334,7 +296,7 @@ bool TreeWidget::processKey(QKeyEvent *e) {
 QRect TreeWidget::selectedRect() const {
 	return (_selected < 0)
 		? QRect()
-		: QRect(0, _selected * rowHeight(), width(), rowHeight());
+		: QRect(0, _selected * Scaled(kRowHeight), width(), Scaled(kRowHeight));
 }
 
 void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
@@ -363,12 +325,12 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 		addAction);
 	const auto pos = fromMouse
 		? e->globalPos()
-		: mapToGlobal(QPoint(width() / 2, (index + 1) * rowHeight()));
+		: mapToGlobal(QPoint(width() / 2, (index + 1) * Scaled(kRowHeight)));
 	_menu->popup(pos);
 }
 
 int TreeWidget::lineIndexAt(QPoint position) const {
-	const auto index = position.y() / rowHeight();
+	const auto index = position.y() / Scaled(kRowHeight);
 	return (index >= 0 && index < int(_lines.size())) ? index : -1;
 }
 
@@ -394,18 +356,18 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 	_selected = index;
 	const auto line = _lines[index];
 	const auto x = e->pos().x();
-	const auto left = kPadding + line.depth * kIndent;
-	const auto nameLeft = kPadding + kIconWidth + (line.depth + 1) * kIndent
+	const auto left = Scaled(kPadding) + line.depth * Scaled(kIndent);
+	const auto nameLeft = Scaled(kPadding) + Scaled(kIconWidth) + (line.depth + 1) * Scaled(kIndent)
 			- (line.kind == Kind::Topic ? st::defaultForumTopicIcon.size + 2 : 0);
 	if (line.kind == Kind::Section) {
-		if (line.key.startsWith(u"f:"_q) && x < kPadding + kIconWidth) {
+		if (line.key.startsWith(u"f:"_q) && x < Scaled(kPadding) + Scaled(kIconWidth)) {
 			openIconMenu(line.key);
 		} else {
 			toggleCollapsed(line.key);
 		}
-	} else if (line.kind == Kind::Chat && x >= nameLeft - kIconWidth && x < nameLeft) {
+	} else if (line.kind == Kind::Chat && x >= nameLeft - Scaled(kIconWidth) && x < nameLeft) {
 		openIconMenu(line.iconKey);
-	} else if (line.expandable && x >= width() - kPadding - kToggleWidth - 4) {
+	} else if (line.expandable && x >= width() - Scaled(kPadding) - Scaled(kToggleWidth) - 4) {
 		toggleCollapsed(line.key);
 	} else {
 		openLine(index);
@@ -413,83 +375,79 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 	update();
 }
 
-int TreeWidget::rowHeight() const {
-	return kRowHeight + _zoom * 2;
-}
-
 void TreeWidget::paintEvent(QPaintEvent *e) {
 	auto p = Painter(this);
 	const auto clip = e->rect();
 	p.fillRect(clip, st::dialogsBg);
 
-	const auto first = std::max(0, clip.top() / rowHeight());
+	const auto first = std::max(0, clip.top() / Scaled(kRowHeight));
 	const auto last = std::min(
 		int(_lines.size()) - 1,
-		clip.bottom() / rowHeight());
+		clip.bottom() / Scaled(kRowHeight));
 	for (auto i = first; i <= last; ++i) {
 		const auto &line = _lines[i];
-		const auto top = i * rowHeight();
-		const auto rect = QRect(0, top, width(), rowHeight());
+		const auto top = i * Scaled(kRowHeight);
+		const auto rect = QRect(0, top, width(), Scaled(kRowHeight));
 		if (i == _selected) {
 			p.fillRect(rect, st::dialogsBgActive);
 		} else if (i == _hovered) {
 			p.fillRect(rect, st::dialogsBgOver);
 		}
-		const auto left = kPadding + line.depth * kIndent;
+		const auto left = Scaled(kPadding) + line.depth * Scaled(kIndent);
 
 		if (line.kind == Kind::Section) {
-			p.setFont(zoomedFont(st::semiboldFont, _zoom));
+			p.setFont(st::semiboldFont);
 			p.setPen(st::dialogsNameFg);
 			const auto icon = iconOf(line.key);
 			p.drawText(
-				QRect(left, top, kIconWidth, rowHeight()),
+				QRect(left, top, Scaled(kIconWidth), Scaled(kRowHeight)),
 				Qt::AlignCenter,
 				icon.isEmpty() ? u"+"_q : icon);
 			p.drawText(
-				QRect(left + kIconWidth, top, width() - left - kIconWidth, rowHeight()),
+				QRect(left + Scaled(kIconWidth), top, width() - left - Scaled(kIconWidth), Scaled(kRowHeight)),
 				Qt::AlignLeft | Qt::AlignVCenter,
 				(line.expanded ? u"▾ "_q : u"▸ "_q) + line.text);
 			continue;
 		}
 
-		const auto nameLeft = kPadding + kIconWidth + (line.depth + 1) * kIndent
+		const auto nameLeft = Scaled(kPadding) + Scaled(kIconWidth) + (line.depth + 1) * Scaled(kIndent)
 			- (line.kind == Kind::Topic ? st::defaultForumTopicIcon.size + 2 : 0);
 		const auto icon = iconOf(line.iconKey);
 		if (!icon.isEmpty()) {
-			p.setFont(zoomedFont(st::dialogsTextFont, _zoom));
+			p.setFont(st::dialogsTextFont);
 			p.drawText(
-				QRect(nameLeft - kIconWidth - 2, top, kIconWidth, rowHeight()),
+				QRect(nameLeft - Scaled(kIconWidth) - 2, top, Scaled(kIconWidth), Scaled(kRowHeight)),
 				Qt::AlignRight | Qt::AlignVCenter,
 				icon);
 		}
 		if (line.expandable) {
-			p.setFont(zoomedFont(st::dialogsTextFont, _zoom));
+			p.setFont(st::dialogsTextFont);
 			p.setPen(st::dialogsTextFg);
 			p.drawText(
-				QRect(width() - kPadding - kToggleWidth, top, kToggleWidth, rowHeight()),
+				QRect(width() - Scaled(kPadding) - Scaled(kToggleWidth), top, Scaled(kToggleWidth), Scaled(kRowHeight)),
 				Qt::AlignRight | Qt::AlignVCenter,
 				line.expanded ? u"▾"_q : u"▸"_q);
 		}
 		// Names line up under the folder name, past the folder icon slot.
 
 		// Unread count or mention marker on the right edge.
-		auto right = width() - kPadding - (line.expandable ? kToggleWidth + 4 : 0);
+		auto right = width() - Scaled(kPadding) - (line.expandable ? Scaled(kToggleWidth) + 4 : 0);
 		if (line.mention || line.unread > 0) {
 			const auto label = line.mention
 				? u"@"_q
 				: QString::number(line.unread);
-			p.setFont(zoomedFont(st::dialogsUnreadFont, _zoom));
+			p.setFont(st::dialogsUnreadFont);
 			const auto badgeWidth = std::max(
-				kBadgeHeight,
-				st::dialogsUnreadFont->width(label) + kBadgeHeight / 2);
+				Scaled(kBadgeHeight),
+				st::dialogsUnreadFont->width(label) + Scaled(kBadgeHeight) / 2);
 			const auto badge = QRect(
 				right - badgeWidth,
-				top + (rowHeight() - kBadgeHeight) / 2,
+				top + (Scaled(kRowHeight) - Scaled(kBadgeHeight)) / 2,
 				badgeWidth,
-				kBadgeHeight);
+				Scaled(kBadgeHeight));
 			p.setPen(Qt::NoPen);
 			p.setBrush(st::dialogsUnreadBg);
-			p.drawRoundedRect(badge, kBadgeHeight / 2, kBadgeHeight / 2);
+			p.drawRoundedRect(badge, Scaled(kBadgeHeight) / 2, Scaled(kBadgeHeight) / 2);
 			p.setPen(st::dialogsUnreadFg);
 			p.drawText(badge, Qt::AlignCenter, label);
 			right = badge.left() - 6;
@@ -498,7 +456,7 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 		p.setFont(line.unread > 0 ? st::semiboldFont : st::dialogsTextFont);
 		p.setPen(st::dialogsNameFg);
 		p.drawText(
-			QRect(nameLeft, top, right - nameLeft, rowHeight()),
+			QRect(nameLeft, top, right - nameLeft, Scaled(kRowHeight)),
 			Qt::AlignLeft | Qt::AlignVCenter,
 			line.text);
 	}

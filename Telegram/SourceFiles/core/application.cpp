@@ -7,6 +7,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "core/application.h"
 
+#include "base/call_delayed.h"
+
 #include "data/data_abstract_structure.h"
 #include "data/data_channel.h"
 #include "data/data_forum.h"
@@ -733,6 +735,64 @@ bool Application::hideMediaView() {
 	return false;
 }
 
+namespace {
+
+constexpr auto kZoomStep = 10;
+constexpr auto kZoomApplyDelay = crl::time(900);
+
+// Ctrl +/- changes the interface scale, so every text in the app follows.
+// Styles are built at startup, so it takes a restart: presses are collected
+// first and then confirmed once. Other windows (media viewer, Instant View)
+// keep their own Ctrl +/-.
+[[nodiscard]] bool HandleInterfaceZoomKey(
+		Window::Controller *window,
+		not_null<QKeyEvent*> e) {
+	static auto Pending = 0;
+	static auto Version = 0;
+	static auto Box = base::weak_qptr<Ui::BoxContent>();
+
+	const auto key = e->key();
+	const auto minus = (key == Qt::Key_Minus);
+	if (!(e->modifiers() & Qt::ControlModifier)
+		|| (!minus && key != Qt::Key_Plus && key != Qt::Key_Equal)
+		|| !window
+		|| !window->widget()->isActiveWindow()) {
+		return false;
+	}
+	const auto from = Pending ? Pending : cEvalScale(cConfigScale());
+	if (const auto box = Box.get()) {
+		box->closeBox();
+	}
+	Pending = style::CheckScale(from + (minus ? -kZoomStep : kZoomStep));
+	window->showToast(u"%1%"_q.arg(
+		qRound(Pending * window->widget()->devicePixelRatioF())));
+	const auto version = ++Version;
+	base::call_delayed(kZoomApplyDelay, window->widget(), [=] {
+		if (version != Version) {
+			return;
+		} else if (Pending == cEvalScale(cConfigScale())) {
+			Pending = 0;
+			return;
+		}
+		Box = window->show(Ui::MakeConfirmBox({
+			.text = tr::lng_settings_need_restart(),
+			.confirmed = [] {
+				cSetConfigScale(Pending);
+				Local::writeSettings();
+				Restart();
+			},
+			.cancelled = [](Fn<void()> close) {
+				Pending = 0;
+				close();
+			},
+			.confirmText = tr::lng_settings_restart_now(),
+		}));
+	});
+	return true;
+}
+
+} // namespace
+
 bool Application::eventFilter(QObject *object, QEvent *e) {
 	switch (e->type()) {
 	case QEvent::KeyPress: {
@@ -745,6 +805,8 @@ bool Application::eventFilter(QObject *object, QEvent *e) {
 		} else if (Shortcuts::HandlePossibleChatSwitch(event)) {
 			return true;
 		} else if (HandleKeysLegendHotkey(this, object, event)) {
+			return true;
+		} else if (HandleInterfaceZoomKey(activeWindow(), event)) {
 			return true;
 		}
 	} break;

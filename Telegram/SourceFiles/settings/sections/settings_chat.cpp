@@ -83,6 +83,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QAction>
 
+#include <QtGui/QFontDatabase>
+
 namespace Settings {
 namespace {
 
@@ -2567,6 +2569,38 @@ void SetupThemeSettings(
 			{ fontButton.get(), { .rippleShape = true } },
 		});
 	}
+
+	// shortcut: Korean label only, add a lang key if the UI needs more
+	// languages.
+	const auto monoFamily = [] {
+		const auto installed = QFontDatabase().families();
+		for (const auto &name : {
+			u"D2Coding"_q, // Hangul is fixed-width too.
+			u"Cascadia Mono"_q,
+			u"Consolas"_q,
+		}) {
+			if (installed.contains(name)) {
+				return name;
+			}
+		}
+		return QFontDatabase::systemFont(QFontDatabase::FixedFont).family();
+	}();
+	const auto isMono = (settings->customFontFamily() == monoFamily);
+	AddButtonWithIcon(
+		container,
+		rpl::single(u"고정폭 글꼴 (%1)"_q.arg(monoFamily)),
+		st::settingsButton,
+		{ &st::menuIconFont }
+	)->toggleOn(
+		rpl::single(isMono)
+	)->toggledChanges(
+	) | rpl::filter([=](bool checked) {
+		return (checked != isMono);
+	}) | rpl::on_next([=](bool checked) {
+		settings->setCustomFontFamily(checked ? monoFamily : QString());
+		Local::writeSettings();
+		Core::Restart();
+	}, container->lifetime());
 
 	Ui::AddSkip(container, st::settingsCheckboxesSkip);
 }
