@@ -2,6 +2,7 @@
 #pragma once
 
 #include "base/unique_qptr.h"
+#include "data/data_peer_id.h"
 #include "dialogs/dialogs_common.h"
 #include "ui/rp_widget.h"
 
@@ -10,6 +11,7 @@
 #include <QtCore/QStringList>
 #include <vector>
 
+class History;
 class QKeyEvent;
 class QContextMenuEvent;
 
@@ -47,6 +49,7 @@ protected:
 	void mousePressEvent(QMouseEvent *e) override;
 	void leaveEventHook(QEvent *e) override;
 	void mouseMoveEvent(QMouseEvent *e) override;
+	void mouseReleaseEvent(QMouseEvent *e) override;
 	void contextMenuEvent(QContextMenuEvent *e) override;
 
 private:
@@ -60,6 +63,7 @@ private:
 		int depth = 0;
 		QString text;
 		QString key; // Collapse key for Section and expandable Chat rows.
+		FilterId filterId = 0; // Folder the row sits in.
 		QString iconKey; // Icon key for Chat rows.
 		bool expandable = false;
 		bool expanded = false;
@@ -74,6 +78,11 @@ private:
 	void moveSelection(int delta);
 	void openLine(int index);
 	void saveState();
+	void requestOwnBots();
+	void moveToFolder(
+		not_null<History*> history,
+		FilterId from,
+		FilterId to);
 	[[nodiscard]] QString iconOf(const QString &key) const;
 	void setIcon(const QString &key, const QString &icon);
 	void openIconMenu(const QString &key);
@@ -84,6 +93,12 @@ private:
 	QStringList _collapsed;
 	int _hovered = -1;
 	int _selected = -1;
+	std::vector<PeerId> _ownBots;
+	History *_dragHistory = nullptr; // Pressed chat row, may become a drag.
+	FilterId _dragFrom = 0;
+	FilterId _dropFilter = 0;
+	QPoint _pressPosition;
+	bool _dragging = false;
 	base::unique_qptr<Ui::PopupMenu> _menu;
 };
 

@@ -1,7 +1,11 @@
 // Left-column folder tree: folder sections, BOT subsections, forum topics.
 #include "dialogs/dialogs_tree_widget.h"
 
+#include "apiwrap.h"
+#include "boxes/choose_filter_box.h"
+#include "boxes/premium_limits_box.h"
 #include "data/data_chat_filters.h"
+#include "data/data_user.h"
 #include "history/view/history_view_text_zoom.h"
 #include "data/data_forum.h"
 #include "data/data_forum_topic.h"
@@ -16,6 +20,7 @@
 #include "main/main_session.h"
 #include "lang/lang_keys.h"
 #include "main/main_session_settings.h"
+#include "ui/layers/generic_box.h"
 #include "ui/painter.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/popup_menu.h"
@@ -28,6 +33,7 @@
 #include <QtGui/QKeyEvent>
 #include <QtGui/QCursor>
 #include <QtGui/QMouseEvent>
+#include <QtWidgets/QApplication>
 
 #include <algorithm>
 
@@ -92,6 +98,57 @@ TreeWidget::TreeWidget(
 		rebuild();
 	}, lifetime());
 	rebuild();
+	requestOwnBots();
+}
+
+// The server knows which bots this account owns, with or without a chat.
+void TreeWidget::requestOwnBots() {
+	_controller->session().api().request(MTPbots_GetAdminedBots(
+	)).done(crl::guard(this, [=](const MTPVector<MTPUser> &result) {
+		_ownBots.clear();
+		for (const auto &user : result.v) {
+			const auto bot = _controller->session().data().processUser(user);
+			if (bot->isBot()) {
+				_ownBots.push_back(bot->id);
+			}
+		}
+		rebuild();
+	})).send();
+}
+
+void TreeWidget::moveToFolder(
+		not_null<History*> history,
+		FilterId from,
+		FilterId to) {
+	const auto validator = ChooseFilterValidator(history);
+	const auto limitReached = [&](FilterId filterId, bool adding) {
+		const auto limit = validator.limitReached(filterId, adding);
+		if (limit.reached) {
+			_controller->show(Box(
+				FilterChatsLimitBox,
+				&_controller->session(),
+				limit.count,
+				adding));
+		}
+		return limit.reached;
+	};
+	if (validator.canAdd(to)) {
+		if (limitReached(to, true)) {
+			return;
+		}
+		validator.add(to);
+	}
+	// Never take the chat out of its folder unless the new one really has it.
+	const auto &list = _controller->session().data().chatsFilters().list();
+	const auto i = ranges::find(list, to, &Data::ChatFilter::id);
+	if (i == end(list) || !i->contains(history) || !from) {
+		return;
+	} else if (!validator.canRemove(from)) {
+		_controller->showToast(
+			u"원래 폴더에서는 뺄 수 없어 새 폴더에 추가만 했습니다."_q);
+	} else if (!limitReached(from, false)) {
+		validator.remove(from);
+	}
 }
 
 void TreeWidget::setFilter(FilterId filterId) {
@@ -170,6 +227,67 @@ void TreeWidget::rebuild() {
 	}
 
 	_lines.clear();
+	const auto addChat = [&](
+			not_null<History*> history,
+			FilterId filterId,
+			std::vector<Line> &target) {
+		const auto peer = history->peer;
+		const auto badges = history->chatListBadgesState();
+		auto line = Line{
+			.kind = Kind::Chat,
+			.depth = 1,
+			.text = peer->name(),
+			.filterId = filterId,
+			.unread = badges.unreadCounter,
+			.mention = badges.mention,
+			.thread = history,
+		};
+		if (peer->isForum()) {
+			line.key = ExpandKey(peer->id);
+			line.expandable = true;
+			line.expanded = isCollapsed(line.key);
+		}
+		line.iconKey = u"c:%1"_q.arg(peer->id.value);
+		target.push_back(line);
+
+		// Forum topics: shown under the chat only when it is expanded.
+		if (line.expandable && line.expanded) {
+			for (const auto topicRow : peer->forum()->topicsList()->indexed()->all()) {
+				const auto topic = topicRow->key().topic();
+				if (!topic) {
+					continue;
+				}
+				target.push_back({
+					.kind = Kind::Topic,
+					.depth = 4,
+					.text = topic->title(),
+					.filterId = filterId,
+					.unread = topic->chatListBadgesState().unreadCounter,
+					.mention = topic->chatListBadgesState().mention,
+					.thread = topic,
+				});
+			}
+		}
+	};
+
+	// "All chats" view: the bots this account owns, gathered in one place.
+	if (!_filterId && !_ownBots.empty()) {
+		const auto key = SectionKey(0, "m");
+		const auto collapsed = isCollapsed(key);
+		_lines.push_back({
+			.kind = Kind::Section,
+			.depth = 0,
+			.text = u"내 봇"_q,
+			.key = key,
+			.expandable = true,
+			.expanded = !collapsed,
+		});
+		if (!collapsed) {
+			for (const auto &id : _ownBots) {
+				addChat(data.history(id), 0, _lines);
+			}
+		}
+	}
 	for (const auto filterId : folders) {
 		const auto folderTitle = [&] {
 			for (const auto &filter : filters.list()) {
@@ -189,6 +307,7 @@ void TreeWidget::rebuild() {
 			.depth = 0,
 			.text = folderTitle,
 			.key = folderKey,
+			.filterId = filterId,
 			.expandable = true,
 			.expanded = !folderCollapsed,
 		});
@@ -201,52 +320,22 @@ void TreeWidget::rebuild() {
 		auto chats = std::vector<Line>();
 		auto bots = std::vector<Line>();
 		for (const auto row : rows) {
-			const auto entry = row->key().entry();
-			const auto history = entry->asHistory();
-			if (!history) {
-				continue;
-			}
-			const auto peer = history->peer;
-			const auto badges = entry->chatListBadgesState();
-			auto line = Line{
-				.kind = Kind::Chat,
-				.depth = 1,
-				.text = peer->name(),
-				.unread = badges.unreadCounter,
-				.mention = badges.mention,
-				.thread = history,
-			};
-			if (peer->isForum()) {
-				line.key = ExpandKey(peer->id);
-				line.expandable = true;
-				line.expanded = isCollapsed(line.key);
-			}
-			line.iconKey = u"c:%1"_q.arg(peer->id.value);
-			(peer->isBot() ? bots : chats).push_back(line);
-
-			// Forum topics: shown under the chat only when it is expanded.
-			if (line.expandable && line.expanded) {
-				auto &target = peer->isBot() ? bots : chats;
-				for (const auto topicRow : peer->forum()->topicsList()->indexed()->all()) {
-					const auto topic = topicRow->key().topic();
-					if (!topic) {
-						continue;
-					}
-					target.push_back({
-						.kind = Kind::Topic,
-						.depth = 4,
-						.text = topic->title(),
-						.unread = topic->chatListBadgesState().unreadCounter,
-						.mention = topic->chatListBadgesState().mention,
-						.thread = topic,
-					});
-				}
+			if (const auto history = row->key().entry()->asHistory()) {
+				addChat(
+					history,
+					filterId,
+					history->peer->isBot() ? bots : chats);
 			}
 		}
 		for (const auto &line : chats) {
 			_lines.push_back(line);
 		}
-		if (!bots.empty()) {
+		if (chats.empty()) {
+			// A folder of bots only needs no BOT sub-section.
+			for (const auto &line : bots) {
+				_lines.push_back(line);
+			}
+		} else if (!bots.empty()) {
 			const auto botKey = SectionKey(filterId, "b");
 			const auto botCollapsed = isCollapsed(botKey);
 			_lines.push_back({
@@ -254,6 +343,7 @@ void TreeWidget::rebuild() {
 				.depth = 1,
 				.text = u"BOT"_q,
 				.key = botKey,
+				.filterId = filterId,
 				.expandable = true,
 				.expanded = !botCollapsed,
 			});
@@ -369,6 +459,23 @@ void TreeWidget::mouseMoveEvent(QMouseEvent *e) {
 		_hovered = index;
 		update();
 	}
+	if (!_dragHistory || !(e->buttons() & Qt::LeftButton)) {
+		return;
+	}
+	if (!_dragging
+		&& (e->pos() - _pressPosition).manhattanLength()
+			>= QApplication::startDragDistance()) {
+		_dragging = true;
+		setCursor(Qt::ClosedHandCursor);
+	}
+	if (_dragging) {
+		// Only a visible row counts: releasing outside the list cancels.
+		const auto to = (index >= 0 && visibleRegion().contains(e->pos()))
+			? _lines[index].filterId
+			: FilterId(0);
+		_dropFilter = (to != _dragFrom) ? to : FilterId(0);
+		update();
+	}
 }
 
 void TreeWidget::mousePressEvent(QMouseEvent *e) {
@@ -392,8 +499,32 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 		openIconMenu(line.iconKey);
 	} else if (line.expandable && x >= width() - Scaled(kPadding) - Scaled(kToggleWidth) - 4) {
 		toggleCollapsed(line.key);
+	} else if (line.kind == Kind::Chat && line.thread->asHistory()) {
+		// Opens on release, so the same press can start a drag to a folder.
+		_dragHistory = line.thread->asHistory();
+		_dragFrom = line.filterId;
+		_pressPosition = e->pos();
 	} else {
 		openLine(index);
+	}
+	update();
+}
+
+void TreeWidget::mouseReleaseEvent(QMouseEvent *e) {
+	if (e->button() != Qt::LeftButton) {
+		return;
+	}
+	const auto history = std::exchange(_dragHistory, nullptr);
+	const auto dragged = std::exchange(_dragging, false);
+	const auto to = std::exchange(_dropFilter, FilterId(0));
+	if (!history) {
+		return;
+	}
+	unsetCursor();
+	if (!dragged) {
+		_controller->showThread(history);
+	} else if (to) {
+		moveToFolder(history, _dragFrom, to);
 	}
 	update();
 }
@@ -419,6 +550,14 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 		const auto left = Scaled(kPadding) + line.depth * Scaled(kIndent);
 
 		if (line.kind == Kind::Section) {
+			if (_dragging
+				&& _dropFilter
+				&& line.depth == 0
+				&& line.filterId == _dropFilter) {
+				p.setPen(QPen(st::dialogsBgActive->c, 2));
+				p.setBrush(Qt::NoBrush);
+				p.drawRect(rect.adjusted(1, 1, -1, -1));
+			}
 			p.setFont(Zoomed(st::semiboldFont));
 			p.setPen(st::dialogsNameFg);
 			const auto icon = iconOf(line.key);
