@@ -61,7 +61,6 @@ private:
 		QString text;
 		QString key; // Collapse key for Section and expandable Chat rows.
 		QString iconKey; // Icon key for Chat rows.
-		QImage topicIcon; // Topic's own colored icon.
 		bool expandable = false;
 		bool expanded = false;
 		int unread = 0;

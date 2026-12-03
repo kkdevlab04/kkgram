@@ -208,10 +208,6 @@ void TreeWidget::rebuild() {
 						.kind = Kind::Topic,
 						.depth = 4,
 						.text = topic->title(),
-						.topicIcon = Data::ForumTopicIconFrame(
-								topic->colorId(),
-								topic->title(),
-								st::defaultForumTopicIcon),
 						.unread = topic->chatListBadgesState().unreadCounter,
 						.mention = topic->chatListBadgesState().mention,
 						.thread = topic,
@@ -409,15 +405,6 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 		}
 
 		const auto nameLeft = kPadding + kIconWidth + (line.depth + 1) * kIndent;
-		if (!line.topicIcon.isNull()) {
-			p.drawImage(
-				QRect(
-					nameLeft - line.topicIcon.width() - 2,
-					top + (kRowHeight - line.topicIcon.height()) / 2,
-					line.topicIcon.width(),
-					line.topicIcon.height()),
-				line.topicIcon);
-		}
 		const auto icon = iconOf(line.iconKey);
 		if (!icon.isEmpty()) {
 			p.setFont(st::dialogsTextFont);
