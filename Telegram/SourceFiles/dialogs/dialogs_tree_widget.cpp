@@ -1,6 +1,8 @@
 // Left-column folder tree: folder sections, BOT subsections, forum topics.
 #include "dialogs/dialogs_tree_widget.h"
 
+#include "base/event_filter.h"
+
 #include "data/data_chat_filters.h"
 #include "data/data_forum.h"
 #include "data/data_forum_topic.h"
@@ -23,6 +25,7 @@
 #include "styles/style_chat.h" // popupMenuExpandedSeparator
 #include "styles/style_dialogs.h"
 
+#include <QtCore/QCoreApplication>
 #include <QtGui/QContextMenuEvent>
 #include <QtGui/QKeyEvent>
 #include <QtGui/QCursor>
@@ -34,6 +37,12 @@ namespace Dialogs {
 namespace {
 
 constexpr auto kRowHeight = 30;
+
+QFont zoomedFont(const style::font &font, int zoom) {
+	auto result = QFont(font);
+	result.setPixelSize(font->size() + zoom);
+	return result;
+}
 constexpr auto kIndent = 14;
 constexpr auto kPadding = 12;
 constexpr auto kToggleWidth = 14;
@@ -63,6 +72,40 @@ TreeWidget::TreeWidget(
 , _controller(controller) {
 	setMouseTracking(true);
 	_collapsed = _controller->session().settings().treeCollapsed();
+	for (const auto &entry : std::as_const(_collapsed)) {
+		if (entry.startsWith(u"z:"_q)) {
+			_zoom = std::clamp(entry.mid(2).toInt(), -4, 8);
+		}
+	}
+	// App-wide, so Ctrl +/- works while the message field has focus.
+	base::install_event_filter(this, QCoreApplication::instance(), [=](
+			not_null<QEvent*> e) {
+		if (e->type() != QEvent::KeyPress
+			|| !isVisible()
+			|| !window()->isActiveWindow()) {
+			return base::EventFilterResult::Continue;
+		}
+		const auto key = static_cast<QKeyEvent*>(e.get());
+		const auto minus = (key->key() == Qt::Key_Minus);
+		if (!(key->modifiers() & Qt::ControlModifier)
+			|| (!minus
+				&& key->key() != Qt::Key_Plus
+				&& key->key() != Qt::Key_Equal)) {
+			return base::EventFilterResult::Continue;
+		}
+		zoom(minus ? -1 : 1);
+		return base::EventFilterResult::Cancel;
+	});
+	rebuild();
+}
+
+void TreeWidget::zoom(int delta) {
+	_zoom = std::clamp(_zoom + delta, -4, 8);
+	_collapsed.removeIf([](const QString &entry) {
+		return entry.startsWith(u"z:"_q);
+	});
+	_collapsed.push_back(u"z:%1"_q.arg(_zoom));
+	saveState();
 	rebuild();
 }
 
@@ -241,7 +284,7 @@ void TreeWidget::rebuild() {
 	}
 	// Fill the whole scroll viewport, so the empty space below rows is not black.
 	const auto viewport = parentWidget() ? parentWidget()->height() : 0;
-	resize(width(), std::max(int(_lines.size()) * kRowHeight, viewport));
+	resize(width(), std::max(int(_lines.size()) * rowHeight(), viewport));
 	update();
 }
 
@@ -291,7 +334,7 @@ bool TreeWidget::processKey(QKeyEvent *e) {
 QRect TreeWidget::selectedRect() const {
 	return (_selected < 0)
 		? QRect()
-		: QRect(0, _selected * kRowHeight, width(), kRowHeight);
+		: QRect(0, _selected * rowHeight(), width(), rowHeight());
 }
 
 void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
@@ -320,12 +363,12 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 		addAction);
 	const auto pos = fromMouse
 		? e->globalPos()
-		: mapToGlobal(QPoint(width() / 2, (index + 1) * kRowHeight));
+		: mapToGlobal(QPoint(width() / 2, (index + 1) * rowHeight()));
 	_menu->popup(pos);
 }
 
 int TreeWidget::lineIndexAt(QPoint position) const {
-	const auto index = position.y() / kRowHeight;
+	const auto index = position.y() / rowHeight();
 	return (index >= 0 && index < int(_lines.size())) ? index : -1;
 }
 
@@ -370,19 +413,23 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 	update();
 }
 
+int TreeWidget::rowHeight() const {
+	return kRowHeight + _zoom * 2;
+}
+
 void TreeWidget::paintEvent(QPaintEvent *e) {
 	auto p = Painter(this);
 	const auto clip = e->rect();
 	p.fillRect(clip, st::dialogsBg);
 
-	const auto first = std::max(0, clip.top() / kRowHeight);
+	const auto first = std::max(0, clip.top() / rowHeight());
 	const auto last = std::min(
 		int(_lines.size()) - 1,
-		clip.bottom() / kRowHeight);
+		clip.bottom() / rowHeight());
 	for (auto i = first; i <= last; ++i) {
 		const auto &line = _lines[i];
-		const auto top = i * kRowHeight;
-		const auto rect = QRect(0, top, width(), kRowHeight);
+		const auto top = i * rowHeight();
+		const auto rect = QRect(0, top, width(), rowHeight());
 		if (i == _selected) {
 			p.fillRect(rect, st::dialogsBgActive);
 		} else if (i == _hovered) {
@@ -391,15 +438,15 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 		const auto left = kPadding + line.depth * kIndent;
 
 		if (line.kind == Kind::Section) {
-			p.setFont(st::semiboldFont);
+			p.setFont(zoomedFont(st::semiboldFont, _zoom));
 			p.setPen(st::dialogsNameFg);
 			const auto icon = iconOf(line.key);
 			p.drawText(
-				QRect(left, top, kIconWidth, kRowHeight),
+				QRect(left, top, kIconWidth, rowHeight()),
 				Qt::AlignCenter,
 				icon.isEmpty() ? u"+"_q : icon);
 			p.drawText(
-				QRect(left + kIconWidth, top, width() - left - kIconWidth, kRowHeight),
+				QRect(left + kIconWidth, top, width() - left - kIconWidth, rowHeight()),
 				Qt::AlignLeft | Qt::AlignVCenter,
 				(line.expanded ? u"▾ "_q : u"▸ "_q) + line.text);
 			continue;
@@ -409,17 +456,17 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 			- (line.kind == Kind::Topic ? st::defaultForumTopicIcon.size + 2 : 0);
 		const auto icon = iconOf(line.iconKey);
 		if (!icon.isEmpty()) {
-			p.setFont(st::dialogsTextFont);
+			p.setFont(zoomedFont(st::dialogsTextFont, _zoom));
 			p.drawText(
-				QRect(nameLeft - kIconWidth - 2, top, kIconWidth, kRowHeight),
+				QRect(nameLeft - kIconWidth - 2, top, kIconWidth, rowHeight()),
 				Qt::AlignRight | Qt::AlignVCenter,
 				icon);
 		}
 		if (line.expandable) {
-			p.setFont(st::dialogsTextFont);
+			p.setFont(zoomedFont(st::dialogsTextFont, _zoom));
 			p.setPen(st::dialogsTextFg);
 			p.drawText(
-				QRect(width() - kPadding - kToggleWidth, top, kToggleWidth, kRowHeight),
+				QRect(width() - kPadding - kToggleWidth, top, kToggleWidth, rowHeight()),
 				Qt::AlignRight | Qt::AlignVCenter,
 				line.expanded ? u"▾"_q : u"▸"_q);
 		}
@@ -431,13 +478,13 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 			const auto label = line.mention
 				? u"@"_q
 				: QString::number(line.unread);
-			p.setFont(st::dialogsUnreadFont);
+			p.setFont(zoomedFont(st::dialogsUnreadFont, _zoom));
 			const auto badgeWidth = std::max(
 				kBadgeHeight,
 				st::dialogsUnreadFont->width(label) + kBadgeHeight / 2);
 			const auto badge = QRect(
 				right - badgeWidth,
-				top + (kRowHeight - kBadgeHeight) / 2,
+				top + (rowHeight() - kBadgeHeight) / 2,
 				badgeWidth,
 				kBadgeHeight);
 			p.setPen(Qt::NoPen);
@@ -451,7 +498,7 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 		p.setFont(line.unread > 0 ? st::semiboldFont : st::dialogsTextFont);
 		p.setPen(st::dialogsNameFg);
 		p.drawText(
-			QRect(nameLeft, top, right - nameLeft, kRowHeight),
+			QRect(nameLeft, top, right - nameLeft, rowHeight()),
 			Qt::AlignLeft | Qt::AlignVCenter,
 			line.text);
 	}

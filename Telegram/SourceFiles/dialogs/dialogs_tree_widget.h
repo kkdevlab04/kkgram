@@ -74,9 +74,11 @@ private:
 	void moveSelection(int delta);
 	void openLine(int index);
 	void saveState();
+	void zoom(int delta);
 	[[nodiscard]] QString iconOf(const QString &key) const;
 	void setIcon(const QString &key, const QString &icon);
 	void openIconMenu(const QString &key);
+	[[nodiscard]] int rowHeight() const;
 
 	const not_null<Window::SessionController*> _controller;
 	FilterId _filterId = 0;
@@ -84,6 +86,7 @@ private:
 	QStringList _collapsed;
 	int _hovered = -1;
 	int _selected = -1;
+	int _zoom = 0; // Font size step, changed with Ctrl +/-.
 	base::unique_qptr<Ui::PopupMenu> _menu;
 };
 
