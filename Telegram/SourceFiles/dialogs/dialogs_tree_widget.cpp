@@ -39,6 +39,7 @@ constexpr auto kPadding = 12;
 constexpr auto kToggleWidth = 14;
 constexpr auto kBadgeHeight = 18;
 constexpr auto kIconWidth = 22;
+constexpr auto kTopicIconSize = 16;
 
 // Icons a folder section can be marked with, picked from its header.
 const auto kIcons = QStringList{
@@ -208,7 +209,9 @@ void TreeWidget::rebuild() {
 						.kind = Kind::Topic,
 						.depth = 2,
 						.text = topic->title(),
-						.iconKey = u"t:%1:%2"_q.arg(peer->id.value).arg(topic->rootId().bare),
+						.topicIcon = Data::ForumTopicIconBackground(
+							topic->colorId(),
+							kTopicIconSize),
 						.unread = topic->chatListBadgesState().unreadCounter,
 						.mention = topic->chatListBadgesState().mention,
 						.thread = topic,
@@ -359,7 +362,7 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 		} else {
 			toggleCollapsed(line.key);
 		}
-	} else if (x >= left && x < left + kIconWidth) {
+	} else if (line.kind == Kind::Chat && x >= left && x < left + kIconWidth) {
 		openIconMenu(line.iconKey);
 	} else if (line.expandable && x >= width() - kPadding - kToggleWidth - 4) {
 		toggleCollapsed(line.key);
@@ -404,6 +407,15 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 			continue;
 		}
 
+		if (!line.topicIcon.isNull()) {
+			p.drawImage(
+				QRect(
+					left + (kIconWidth - kTopicIconSize) / 2,
+					top + (kRowHeight - kTopicIconSize) / 2,
+					kTopicIconSize,
+					kTopicIconSize),
+				line.topicIcon);
+		}
 		const auto icon = iconOf(line.iconKey);
 		if (!icon.isEmpty()) {
 			p.setFont(st::dialogsTextFont);
