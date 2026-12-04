@@ -3,6 +3,7 @@
 
 #include "base/unique_qptr.h"
 #include "base/weak_ptr.h"
+#include "data/data_msg_id.h"
 #include "data/data_peer_id.h"
 #include "dialogs/dialogs_common.h"
 #include "ui/effects/animations.h"
@@ -33,6 +34,7 @@ class SessionController;
 } // namespace Window
 
 namespace Data {
+class ForumTopic;
 class Thread;
 } // namespace Data
 
@@ -108,6 +110,14 @@ private:
 	[[nodiscard]] QString iconOf(const QString &key) const;
 	void setIcon(const QString &key, const QString &icon);
 	void openIconMenu(const QString &key);
+	// Topic order arranged by hand on this computer, empty when untouched.
+	[[nodiscard]] std::vector<MsgId> topicOrder(PeerId peerId) const;
+	void setTopicOrder(PeerId peerId, const std::vector<MsgId> &order);
+	void updateTopicDrop(QPoint position);
+	void moveTopic(
+		not_null<Data::ForumTopic*> moved,
+		not_null<Data::ForumTopic*> target,
+		bool after);
 
 	const not_null<Window::SessionController*> _controller;
 	FilterId _filterId = 0;
@@ -128,6 +138,9 @@ private:
 	History *_dragHistory = nullptr; // Pressed chat row, may become a drag.
 	FilterId _dragFrom = 0;
 	FilterId _dropFilter = 0;
+	base::weak_ptr<Data::Thread> _dragTopic; // Pressed topic row.
+	base::weak_ptr<Data::Thread> _dropTopic; // Topic the drop lands next to.
+	bool _dropAfter = false;
 	QPoint _pressPosition;
 	bool _dragging = false;
 	base::unique_qptr<Ui::PopupMenu> _menu;

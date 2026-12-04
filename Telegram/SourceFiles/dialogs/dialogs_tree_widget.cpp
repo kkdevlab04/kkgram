@@ -133,6 +133,10 @@ const auto kIcons = QStringList{
 	return u"x:%1"_q.arg(peerId.value);
 }
 
+[[nodiscard]] QString OrderPrefix(PeerId peerId) {
+	return u"r:%1="_q.arg(peerId.value);
+}
+
 [[nodiscard]] QString SectionKey(FilterId filterId, const char *kind) {
 	return u"%1:%2"_q.arg(kind).arg(filterId);
 }
@@ -350,6 +354,85 @@ void TreeWidget::openIconMenu(const QString &key) {
 	_menu->popup(QCursor::pos());
 }
 
+std::vector<MsgId> TreeWidget::topicOrder(PeerId peerId) const {
+	const auto prefix = OrderPrefix(peerId);
+	auto result = std::vector<MsgId>();
+	for (const auto &entry : _collapsed) {
+		if (entry.startsWith(prefix)) {
+			for (const auto &id : entry.mid(prefix.size()).split(u',')) {
+				result.push_back(MsgId(id.toLongLong()));
+			}
+		}
+	}
+	return result;
+}
+
+void TreeWidget::setTopicOrder(
+		PeerId peerId,
+		const std::vector<MsgId> &order) {
+	const auto prefix = OrderPrefix(peerId);
+	_collapsed.removeIf([&](const QString &entry) {
+		return entry.startsWith(prefix);
+	});
+	if (!order.empty()) {
+		auto ids = QStringList();
+		for (const auto &id : order) {
+			ids.push_back(QString::number(id.bare));
+		}
+		_collapsed.push_back(prefix + ids.join(u','));
+	}
+	saveState();
+	rebuildSliding(QString());
+}
+
+void TreeWidget::updateTopicDrop(QPoint position) {
+	_dropTopic = {};
+	const auto dragged = _dragTopic.get();
+	const auto index = lineIndexAt(position);
+	if (!dragged || index < 0 || !visibleRegion().contains(position)) {
+		return;
+	}
+	// Only a sibling of the same forum can take the dropped topic.
+	const auto &line = _lines[index];
+	const auto over = line.thread.get();
+	const auto topic = over ? over->asTopic() : nullptr;
+	if (topic
+		&& over != dragged
+		&& line.filterId == _dragFrom
+		&& topic->history() == dragged->asTopic()->history()) {
+		_dropTopic = line.thread;
+		_dropAfter = ((position.y() % RowHeight()) * 2 > RowHeight());
+	}
+}
+
+void TreeWidget::moveTopic(
+		not_null<Data::ForumTopic*> moved,
+		not_null<Data::ForumTopic*> target,
+		bool after) {
+	const auto history = moved->history();
+	auto order = std::vector<MsgId>();
+	for (const auto &line : _lines) {
+		const auto thread = line.thread.get();
+		const auto topic = thread ? thread->asTopic() : nullptr;
+		if (!topic
+			|| topic == moved
+			|| line.filterId != _dragFrom
+			|| topic->history() != history) {
+			continue;
+		}
+		if (topic == target && !after) {
+			order.push_back(moved->rootId());
+		}
+		order.push_back(topic->rootId());
+		if (topic == target && after) {
+			order.push_back(moved->rootId());
+		}
+	}
+	if (ranges::contains(order, moved->rootId())) {
+		setTopicOrder(history->peer->id, order);
+	}
+}
+
 void TreeWidget::loadTopics(not_null<PeerData*> peer) {
 	const auto forum = peer->forum();
 	if (_watchedForums.emplace(peer->id).second) {
@@ -403,11 +486,20 @@ void TreeWidget::rebuild() {
 		// Forum topics: shown under the chat only when it is expanded.
 		if (line.expandable && line.expanded) {
 			loadTopics(peer);
+			auto topics = std::vector<Data::ForumTopic*>();
 			for (const auto topicRow : peer->forum()->topicsList()->indexed()->all()) {
-				const auto topic = topicRow->key().topic();
-				if (!topic) {
-					continue;
+				if (const auto topic = topicRow->key().topic()) {
+					topics.push_back(topic);
 				}
+			}
+			if (const auto order = topicOrder(peer->id); !order.empty()) {
+				// Hand-placed topics first, new ones keep their order after.
+				ranges::stable_sort(topics, ranges::less(), [&](
+						Data::ForumTopic *topic) {
+					return ranges::find(order, topic->rootId()) - begin(order);
+				});
+			}
+			for (const auto topic : topics) {
 				target.push_back({
 					.kind = Kind::Topic,
 					.depth = 4,
@@ -619,6 +711,14 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 				Box(EditForumTopicBox, controller, history, rootId));
 		}, &st::menuIconEdit);
 	}
+	if (const auto topic = thread->asTopic()) {
+		const auto peerId = topic->history()->peer->id;
+		if (!topicOrder(peerId).empty()) {
+			addAction(u"토픽 순서 초기화"_q, [=] {
+				setTopicOrder(peerId, {});
+			}, &st::menuIconRestore);
+		}
+	}
 	Window::FillDialogsEntryMenu(
 		_controller,
 		Dialogs::EntryState{
@@ -651,7 +751,7 @@ void TreeWidget::leaveEventHook(QEvent *e) {
 void TreeWidget::mouseMoveEvent(QMouseEvent *e) {
 	const auto index = lineIndexAt(e->pos());
 	setHovered(index);
-	if (!_dragHistory || !(e->buttons() & Qt::LeftButton)) {
+	if ((!_dragHistory && !_dragTopic) || !(e->buttons() & Qt::LeftButton)) {
 		return;
 	}
 	if (!_dragging
@@ -661,7 +761,10 @@ void TreeWidget::mouseMoveEvent(QMouseEvent *e) {
 		stopRipple();
 		setCursor(Qt::ClosedHandCursor);
 	}
-	if (_dragging) {
+	if (_dragging && _dragTopic) {
+		updateTopicDrop(e->pos());
+		update();
+	} else if (_dragging) {
 		// Only a visible row counts: releasing outside the list cancels.
 		const auto to = (index >= 0 && visibleRegion().contains(e->pos()))
 			? _lines[index].filterId
@@ -698,6 +801,11 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 		_dragHistory = line.thread->asHistory();
 		_dragFrom = line.filterId;
 		_pressPosition = e->pos();
+	} else if (line.kind == Kind::Topic && line.thread) {
+		// Opens on release too, the press may drag it to a new place.
+		_dragTopic = line.thread;
+		_dragFrom = line.filterId;
+		_pressPosition = e->pos();
 	} else {
 		openLine(index);
 	}
@@ -712,11 +820,19 @@ void TreeWidget::mouseReleaseEvent(QMouseEvent *e) {
 	const auto history = std::exchange(_dragHistory, nullptr);
 	const auto dragged = std::exchange(_dragging, false);
 	const auto to = std::exchange(_dropFilter, FilterId(0));
-	if (!history) {
-		return;
-	}
+	const auto pressed = std::exchange(_dragTopic, {});
+	const auto target = std::exchange(_dropTopic, {});
 	unsetCursor();
-	if (!dragged && history->peer->isForum()) {
+	if (const auto thread = pressed.get()) {
+		const auto over = target.get();
+		if (!dragged) {
+			_controller->showThread(not_null(thread));
+		} else if (over) {
+			moveTopic(thread->asTopic(), over->asTopic(), _dropAfter);
+		}
+	} else if (!history) {
+		return;
+	} else if (!dragged && history->peer->isForum()) {
 		// A forum unfolds in place; its topics are what gets opened.
 		toggleCollapsed(ExpandKey(history->peer->id));
 	} else if (!dragged) {
@@ -767,6 +883,15 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 	const auto pill = PillRect(top, width());
 	const auto radius = Scaled(kPillRadius);
 	const auto selected = (index == _selected);
+	const auto restore = gsl::finally([&, was = p.opacity()] {
+		p.setOpacity(was);
+	});
+	if (_dragging
+		&& _dragTopic
+		&& line.thread.get() == _dragTopic.get()
+		&& line.filterId == _dragFrom) {
+		p.setOpacity(p.opacity() * 0.4); // The row being carried.
+	}
 	// Only an opened chat or topic gets the accent color.
 	const auto active = selected && (line.kind != Kind::Section);
 	const auto hover = hoverValue(id);
@@ -815,7 +940,7 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			&& _dropFilter
 			&& line.depth == 0
 			&& line.filterId == _dropFilter) {
-			p.setPen(QPen(st::dialogsBgActive->c, Scaled(2)));
+			p.setPen(QPen(st::windowBgActive->c, Scaled(2)));
 			p.setBrush(Qt::NoBrush);
 			p.drawRoundedRect(pill.adjusted(1, 1, -1, -1), radius, radius);
 		}
@@ -940,6 +1065,25 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		line.unread > 0 ? Zoomed(st::semiboldFont) : Zoomed(st::dialogsTextFont),
 		nameLeft,
 		right);
+
+	if (_dragging
+		&& _dropTopic
+		&& thread == _dropTopic.get()
+		&& line.filterId == _dragFrom) {
+		const auto thickness = Scaled(3);
+		const auto y = _dropAfter ? (top + RowHeight() - thickness) : top;
+		p.setPen(Qt::NoPen);
+		p.setBrush(st::windowBgActive);
+		p.drawRoundedRect(
+			QRect(avatar.x(), y, width() - Scaled(kPadding) - avatar.x(), thickness),
+			thickness / 2.,
+			thickness / 2.);
+		p.drawEllipse(QRect(
+			avatar.x() - Scaled(6),
+			y - Scaled(2),
+			thickness + Scaled(4),
+			thickness + Scaled(4)));
+	}
 }
 
 } // namespace Dialogs
