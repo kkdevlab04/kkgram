@@ -4,9 +4,13 @@
 
 #include "apiwrap.h"
 #include "boxes/choose_filter_box.h"
+#include "boxes/filters/edit_filter_box.h"
+#include "boxes/peers/edit_contact_box.h"
 #include "boxes/peers/edit_forum_topic_box.h"
 #include "boxes/premium_limits_box.h"
 #include "data/data_changes.h"
+#include "data/data_channel.h"
+#include "data/data_chat.h"
 #include "data/data_chat_filters.h"
 #include "data/data_user.h"
 #include "history/view/history_view_text_zoom.h"
@@ -789,9 +793,16 @@ QRect TreeWidget::selectedRect() const {
 void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 	const auto fromMouse = (e->reason() == QContextMenuEvent::Mouse);
 	const auto index = fromMouse ? lineIndexAt(e->pos()) : _selected;
-	if (index < 0
-		|| _lines[index].kind == Kind::Section
-		|| !_lines[index].thread) {
+	if (index < 0) {
+		return;
+	}
+	// A folder header renames its folder, "all chats" has no name to change.
+	const auto folder = (_lines[index].kind == Kind::Section
+		&& !_lines[index].depth)
+		? _lines[index].filterId
+		: FilterId(0);
+	if (!folder
+		&& (_lines[index].kind == Kind::Section || !_lines[index].thread)) {
 		return;
 	}
 	_selected = index;
@@ -802,6 +813,17 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 		this,
 		st::popupMenuExpandedSeparator);
 	const auto addAction = Ui::Menu::CreateAddActionCallback(_menu);
+	const auto pos = fromMouse
+		? e->globalPos()
+		: mapToGlobal(QPoint(width() / 2, (index + 1) * RowHeight()));
+	if (folder) {
+		const auto controller = _controller;
+		addAction(u"이름 바꾸기"_q, [=] {
+			EditExistingFilter(controller, folder);
+		}, &st::menuIconEdit);
+		_menu->popup(pos);
+		return;
+	}
 	const auto thread = _lines[index].thread.get();
 	if (const auto history = thread->asHistory()
 		; history && history->peer->isForum()
@@ -815,6 +837,25 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 					Box(NewForumTopicBox, controller, forum->history()));
 			}
 		}, &st::menuIconDiscussion);
+	}
+	if (const auto history = thread->asHistory()) {
+		// Telegram's own boxes, whoever may change that name.
+		const auto controller = _controller;
+		const auto peer = history->peer;
+		const auto user = peer->asUser();
+		const auto chat = peer->asChat();
+		const auto channel = peer->asChannel();
+		if (user && user->isContact() && !user->isSelf()) {
+			addAction(u"이름 바꾸기"_q, [=] {
+				controller->show(Box(EditContactBox, controller, user));
+			}, &st::menuIconEdit);
+		} else if ((user && user->botInfo && user->botInfo->canEditInformation)
+			|| (chat && chat->canEditInformation())
+			|| (channel && channel->canEditInformation())) {
+			addAction(u"이름 바꾸기"_q, [=] {
+				controller->showEditPeerBox(peer);
+			}, &st::menuIconEdit);
+		}
 	}
 	if (const auto topic = thread->asTopic(); topic && topic->canEdit()) {
 		const auto controller = _controller;
@@ -841,9 +882,6 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 			.filterId = _filterId,
 		},
 		addAction);
-	const auto pos = fromMouse
-		? e->globalPos()
-		: mapToGlobal(QPoint(width() / 2, (index + 1) * RowHeight()));
 	_menu->popup(pos);
 }
 
