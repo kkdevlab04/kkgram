@@ -526,9 +526,6 @@ int KeyboardStyle::minButtonWidth(
 
 namespace {
 
-constexpr auto kTextZoomMin = -4;
-constexpr auto kTextZoomMax = 8;
-
 [[nodiscard]] std::set<Element*> &AliveElements() {
 	static auto result = std::set<Element*>();
 	return result;
@@ -538,15 +535,67 @@ constexpr auto kTextZoomMax = 8;
 	return cWorkingDir() + u"tdata/kk_text_zoom"_q;
 }
 
+struct Spacing {
+	int line = 0;
+	int row = 0;
+};
+
+[[nodiscard]] QString SpacingPath() {
+	return cWorkingDir() + u"tdata/kk_spacing"_q;
+}
+
+// Two numbers separated by a space, zeros until changed in settings.
+[[nodiscard]] Spacing &CurrentSpacing() {
+	static auto result = [] {
+		auto file = QFile(SpacingPath());
+		const auto parts = file.open(QIODevice::ReadOnly)
+			? file.readAll().simplified().split(' ')
+			: QList<QByteArray>();
+		return Spacing{
+			.line = std::clamp(
+				parts.value(0).toInt(),
+				kLineSpacingMin,
+				kLineSpacingMax),
+			.row = std::clamp(
+				parts.value(1).toInt(),
+				kRowSpacingMin,
+				kRowSpacingMax),
+		};
+	}();
+	return result;
+}
+
+void SaveSpacing() {
+	const auto &spacing = CurrentSpacing();
+	auto file = QFile(SpacingPath());
+	if (file.open(QIODevice::WriteOnly)) {
+		file.write(QByteArray::number(spacing.line)
+			+ ' '
+			+ QByteArray::number(spacing.row));
+	}
+}
+
+[[nodiscard]] rpl::event_stream<> &TypographyStream() {
+	static auto result = rpl::event_stream<>();
+	return result;
+}
+
 void ApplyTextZoom(int zoom) {
 	static const auto Original = st::messageTextStyle.font;
 	// The generated style is a mutable global, only exposed as const.
-	const_cast<style::TextStyle&>(st::messageTextStyle).font = zoom
+	static const auto OriginalLine = st::messageTextStyle.lineHeight;
+	auto &text = const_cast<style::TextStyle&>(st::messageTextStyle);
+	text.font = zoom
 		? style::font(
 			Original->size() + style::ConvertScale(zoom),
 			Original->flags(),
 			Original->family())
 		: Original;
+	const auto extra = CurrentSpacing().line;
+	text.lineHeight = extra
+		? ((OriginalLine ? OriginalLine : text.font->height)
+			+ style::ConvertScale(extra))
+		: OriginalLine;
 
 	// Sender photos beside the messages follow the same step.
 	static const auto OriginalPhoto = st::msgPhotoSize;
@@ -572,27 +621,8 @@ void ApplyTextZoom(int zoom) {
 	return result;
 }
 
-} // namespace
-
-int TextZoom() {
-	return TextZoomState().current();
-}
-
-rpl::producer<int> TextZoomChanges() {
-	return TextZoomState().changes();
-}
-
-void ChangeTextZoom(int delta) {
-	auto &state = TextZoomState();
-	const auto next = std::clamp(
-		state.current() + delta,
-		kTextZoomMin,
-		kTextZoomMax);
-	if (next == state.current()) {
-		return;
-	}
-	ApplyTextZoom(next);
-
+// Lays every message out again after a change of its text style.
+void RelayoutMessages() {
 	// Re-layout may create or destroy views, so walk a copy and re-check.
 	auto &alive = AliveElements();
 	const auto views = std::vector<Element*>(begin(alive), end(alive));
@@ -606,12 +636,67 @@ void ChangeTextZoom(int delta) {
 			view->history()->owner().requestItemResize(view->data());
 		}
 	}
+}
+
+} // namespace
+
+int TextZoom() {
+	return TextZoomState().current();
+}
+
+int LineSpacing() {
+	return CurrentSpacing().line;
+}
+
+void SetLineSpacing(int value) {
+	value = std::clamp(value, kLineSpacingMin, kLineSpacingMax);
+	if (value == CurrentSpacing().line) {
+		return;
+	}
+	const auto zoom = TextZoom(); // Loads the style before changing it.
+	CurrentSpacing().line = value;
+	ApplyTextZoom(zoom);
+	RelayoutMessages();
+	SaveSpacing();
+	TypographyStream().fire({});
+}
+
+int RowSpacing() {
+	return CurrentSpacing().row;
+}
+
+void SetRowSpacing(int value) {
+	value = std::clamp(value, kRowSpacingMin, kRowSpacingMax);
+	if (value == CurrentSpacing().row) {
+		return;
+	}
+	CurrentSpacing().row = value;
+	SaveSpacing();
+	TypographyStream().fire({});
+}
+
+rpl::producer<> TypographyChanges() {
+	return TypographyStream().events();
+}
+
+void ChangeTextZoom(int delta) {
+	auto &state = TextZoomState();
+	const auto next = std::clamp(
+		state.current() + delta,
+		kTextZoomMin,
+		kTextZoomMax);
+	if (next == state.current()) {
+		return;
+	}
+	ApplyTextZoom(next);
+	RelayoutMessages();
 	state = next;
 
 	auto file = QFile(TextZoomPath());
 	if (file.open(QIODevice::WriteOnly)) {
 		file.write(QByteArray::number(next));
 	}
+	TypographyStream().fire({});
 }
 
 std::unique_ptr<Ui::PathShiftGradient> MakePathShiftGradient(

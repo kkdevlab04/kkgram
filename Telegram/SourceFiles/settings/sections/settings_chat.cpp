@@ -7,6 +7,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "settings/sections/settings_chat.h"
 #include "dialogs/dialogs_view_options.h"
+#include "history/view/history_view_text_zoom.h"
 
 #include "base/platform/base_platform_info.h"
 #include "base/timer_rpl.h"
@@ -58,6 +59,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/menu/menu_add_action_callback.h"
 #include "ui/widgets/buttons.h"
+#include "ui/widgets/continuous_sliders.h"
 #include "ui/widgets/checkbox.h"
 #include "ui/widgets/color_editor.h"
 #include "ui/widgets/labels.h"
@@ -2602,6 +2604,87 @@ void SetupThemeSettings(
 		Local::writeSettings();
 		Core::Restart();
 	}, container->lifetime());
+
+	// A titled slider over whole steps, returns how to move it from code.
+	const auto addSlider = [&](
+			const QString &title,
+			int from,
+			int till,
+			int current,
+			Fn<QString(int)> describe,
+			Fn<void(int)> apply) -> Fn<void(int)> {
+		const auto shown = container->lifetime().make_state<
+			rpl::variable<int>
+		>(current);
+		container->add(
+			object_ptr<Ui::FlatLabel>(
+				container,
+				shown->value() | rpl::map([=](int value) {
+					return title + u": "_q + describe(value);
+				}),
+				st::defaultFlatLabel),
+			st::settingsScalePadding);
+		const auto slider = container->add(
+			object_ptr<Ui::MediaSlider>(container, st::settingsScale),
+			st::settingsScalePadding);
+		slider->resize(st::settingsScale.seekSize);
+		slider->setPseudoDiscrete(
+			till - from + 1,
+			[=](int index) { return from + index; },
+			current,
+			[=](int value) { *shown = value; },
+			[=](int value) {
+				*shown = value;
+				apply(value);
+			});
+		return [=](int value) {
+			slider->setValue((value - from) / float64(till - from));
+			*shown = value;
+		};
+	};
+	const auto step = [](int value) {
+		return !value
+			? u"기본"_q
+			: (value > 0)
+			? u"+%1"_q.arg(value)
+			: QString::number(value);
+	};
+	const auto moveSize = addSlider(
+		u"글자 크기"_q,
+		HistoryView::kTextZoomMin,
+		HistoryView::kTextZoomMax,
+		HistoryView::TextZoom(),
+		step,
+		[](int value) {
+			HistoryView::ChangeTextZoom(value - HistoryView::TextZoom());
+		});
+	const auto moveLine = addSlider(
+		u"대화 행간"_q,
+		HistoryView::kLineSpacingMin,
+		HistoryView::kLineSpacingMax,
+		HistoryView::LineSpacing(),
+		step,
+		HistoryView::SetLineSpacing);
+	const auto moveRow = addSlider(
+		u"사이드바 줄 간격"_q,
+		HistoryView::kRowSpacingMin,
+		HistoryView::kRowSpacingMax,
+		HistoryView::RowSpacing(),
+		step,
+		HistoryView::SetRowSpacing);
+	AddButtonWithIcon(
+		container,
+		rpl::single(u"크기·간격 기본값으로"_q),
+		st::settingsButton,
+		{ &st::menuIconRestore }
+	)->setClickedCallback([=] {
+		HistoryView::ChangeTextZoom(-HistoryView::TextZoom());
+		HistoryView::SetLineSpacing(0);
+		HistoryView::SetRowSpacing(0);
+		moveSize(0);
+		moveLine(0);
+		moveRow(0);
+	});
 
 	const auto addStrip = [&](
 			const QString &title,

@@ -74,7 +74,9 @@ constexpr auto kAutoScrollInterval = crl::time(30);
 }
 
 [[nodiscard]] int RowHeight() {
-	return Scaled(kRowHeight + 2 * HistoryView::TextZoom());
+	return Scaled(kRowHeight
+		+ 2 * HistoryView::TextZoom()
+		+ HistoryView::RowSpacing());
 }
 
 [[nodiscard]] int BadgeHeight() {
@@ -93,7 +95,8 @@ constexpr auto kAutoScrollInterval = crl::time(30);
 
 // Profile photo of a chat row, or the emoji picked instead of it.
 [[nodiscard]] int AvatarSize() {
-	return RowHeight() - Scaled(8);
+	// Follows the text size only, row spacing just moves rows apart.
+	return Scaled(kRowHeight - 8 + 2 * HistoryView::TextZoom());
 }
 
 // How far the text size step stretches pictures of a fixed pixel size.
@@ -227,7 +230,7 @@ TreeWidget::TreeWidget(
 , _controller(controller) {
 	setMouseTracking(true);
 	_collapsed = _controller->session().settings().treeCollapsed();
-	HistoryView::TextZoomChanges(
+	HistoryView::TypographyChanges(
 	) | rpl::on_next([=] {
 		rebuild();
 	}, lifetime());
