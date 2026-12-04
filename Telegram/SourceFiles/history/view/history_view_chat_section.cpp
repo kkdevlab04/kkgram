@@ -4070,8 +4070,13 @@ QPixmap ChatWidget::grabForShowAnimation(const Window::SectionSlideParams &param
 		_composeControls->showForGrab();
 	}
 	updateControlsVisibility();
-	if (params.fromBottom && _subsectionTabs) {
-		_subsectionTabs->hide();
+	if (_subsectionTabs) {
+		// showChildren() reveals even a concealed strip, so apply it again.
+		if (params.fromBottom) {
+			_subsectionTabs->hide();
+		} else {
+			_subsectionTabs->show();
+		}
 	}
 	if (_supportAutocomplete) {
 		_supportAutocomplete->hide();
