@@ -3,6 +3,7 @@
 
 #include "apiwrap.h"
 #include "boxes/choose_filter_box.h"
+#include "boxes/peers/edit_forum_topic_box.h"
 #include "boxes/premium_limits_box.h"
 #include "data/data_changes.h"
 #include "data/data_chat_filters.h"
@@ -34,6 +35,7 @@
 #include "window/window_session_controller.h"
 #include "styles/style_chat.h" // popupMenuExpandedSeparator
 #include "styles/style_dialogs.h"
+#include "styles/style_menu_icons.h"
 
 #include <QtGui/QContextMenuEvent>
 #include <QtGui/QKeyEvent>
@@ -607,6 +609,16 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 		this,
 		st::popupMenuExpandedSeparator);
 	const auto addAction = Ui::Menu::CreateAddActionCallback(_menu);
+	const auto thread = _lines[index].thread.get();
+	if (const auto topic = thread->asTopic(); topic && topic->canEdit()) {
+		const auto controller = _controller;
+		const auto history = topic->history();
+		const auto rootId = topic->rootId();
+		addAction(u"이름 바꾸기"_q, [=] {
+			controller->show(
+				Box(EditForumTopicBox, controller, history, rootId));
+		}, &st::menuIconEdit);
+	}
 	Window::FillDialogsEntryMenu(
 		_controller,
 		Dialogs::EntryState{
