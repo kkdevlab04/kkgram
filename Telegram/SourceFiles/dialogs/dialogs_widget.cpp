@@ -1627,6 +1627,12 @@ void Widget::setupFolderTree(not_null<Window::SessionController*> controller) {
 		_tree->resize(size.width(), _tree->height());
 		_tree->rebuild();
 	}, lifetime());
+	_tree->scrollRequests() | rpl::on_next([=](int delta) {
+		_treeScroll->scrollToY(std::clamp(
+			_treeScroll->scrollTop() + delta,
+			0,
+			_treeScroll->scrollTopMax()));
+	}, lifetime());
 	controller->activeChatsFilter() | rpl::on_next([=](FilterId filterId) {
 		_tree->setFilter(filterId);
 		updateTree();

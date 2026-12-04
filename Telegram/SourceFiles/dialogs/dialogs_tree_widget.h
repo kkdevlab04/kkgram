@@ -2,6 +2,7 @@
 #pragma once
 
 #include "base/unique_qptr.h"
+#include "base/timer.h"
 #include "base/weak_ptr.h"
 #include "data/data_msg_id.h"
 #include "data/data_peer_id.h"
@@ -55,6 +56,8 @@ public:
 	bool processKey(QKeyEvent *e);
 	// Row rectangle of the keyboard selection, null when nothing is selected.
 	[[nodiscard]] QRect selectedRect() const;
+	// Pixels to scroll by while a drag rests near the top or bottom edge.
+	[[nodiscard]] rpl::producer<int> scrollRequests() const;
 
 protected:
 	void paintEvent(QPaintEvent *e) override;
@@ -63,6 +66,7 @@ protected:
 	void mouseMoveEvent(QMouseEvent *e) override;
 	void mouseReleaseEvent(QMouseEvent *e) override;
 	void contextMenuEvent(QContextMenuEvent *e) override;
+	bool eventFilter(QObject *object, QEvent *e) override;
 
 private:
 	enum class Kind {
@@ -81,6 +85,7 @@ private:
 		bool expanded = false;
 		int unread = 0;
 		bool mention = false;
+		bool muted = false; // The unread count is from muted chats only.
 		base::weak_ptr<Data::Thread> thread; // Topics can be deleted.
 	};
 	// Identifies a row across rebuilds: folder, collapse key, thread.
@@ -114,6 +119,10 @@ private:
 	[[nodiscard]] std::vector<MsgId> topicOrder(PeerId peerId) const;
 	void setTopicOrder(PeerId peerId, const std::vector<MsgId> &order);
 	void updateTopicDrop(QPoint position);
+	void updateDrag(QPoint position);
+	void updateAutoScroll(QPoint position);
+	void stopDragging();
+	void cancelDrag();
 	void moveTopic(
 		not_null<Data::ForumTopic*> moved,
 		not_null<Data::ForumTopic*> target,
@@ -141,6 +150,9 @@ private:
 	base::weak_ptr<Data::Thread> _dragTopic; // Pressed topic row.
 	base::weak_ptr<Data::Thread> _dropTopic; // Topic the drop lands next to.
 	bool _dropAfter = false;
+	base::Timer _autoScroll;
+	int _scrollDirection = 0;
+	rpl::event_stream<int> _scrollRequests;
 	QPoint _pressPosition;
 	bool _dragging = false;
 	base::unique_qptr<Ui::PopupMenu> _menu;

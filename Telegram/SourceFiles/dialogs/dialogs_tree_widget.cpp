@@ -60,6 +60,7 @@ constexpr auto kPillSkip = 6;
 constexpr auto kPillRadius = 7;
 constexpr auto kHoverDuration = crl::time(150);
 constexpr auto kSlideDuration = crl::time(220);
+constexpr auto kAutoScrollInterval = crl::time(30);
 
 [[nodiscard]] int Scaled(int value) {
 	return style::ConvertScale(value);
@@ -156,6 +157,10 @@ TreeWidget::TreeWidget(
 	}, lifetime());
 	rebuild();
 	requestOwnBots();
+	_autoScroll.setCallback([=] {
+		_scrollRequests.fire(_scrollDirection * (RowHeight() / 3));
+		updateDrag(mapFromGlobal(QCursor::pos()));
+	});
 	// Photos arrive after the row was first painted, and may change later.
 	rpl::merge(
 		_controller->session().downloaderTaskFinished(),
@@ -473,6 +478,7 @@ void TreeWidget::rebuild() {
 			.filterId = filterId,
 			.unread = badges.unreadCounter,
 			.mention = badges.mention,
+			.muted = badges.unreadMuted,
 			.thread = base::make_weak(history),
 		};
 		if (peer->isForum()) {
@@ -507,6 +513,7 @@ void TreeWidget::rebuild() {
 					.filterId = filterId,
 					.unread = topic->chatListBadgesState().unreadCounter,
 					.mention = topic->chatListBadgesState().mention,
+					.muted = topic->chatListBadgesState().unreadMuted,
 					.thread = base::make_weak(topic),
 				});
 			}
@@ -540,6 +547,19 @@ void TreeWidget::rebuild() {
 		}
 		return onlyBots;
 	}();
+	// Unread of the chats inside, muted ones only when there is nothing else.
+	const auto setTotals = [](Line &header, const std::vector<Line> &lines) {
+		auto loud = 0;
+		auto quiet = 0;
+		for (const auto &line : lines) {
+			if (line.kind == Kind::Chat) {
+				header.mention = header.mention || line.mention;
+				(line.muted ? quiet : loud) += line.unread;
+			}
+		}
+		header.muted = !loud && quiet;
+		header.unread = loud ? loud : quiet;
+	};
 	const auto addGroup = [&](
 			FilterId filterId,
 			const char *kind,
@@ -559,6 +579,7 @@ void TreeWidget::rebuild() {
 			.expandable = true,
 			.expanded = !collapsed,
 		});
+		setTotals(_lines.back(), lines);
 		if (!collapsed) {
 			_lines.insert(end(_lines), begin(lines), end(lines));
 		}
@@ -578,8 +599,9 @@ void TreeWidget::rebuild() {
 		}();
 		const auto folderKey = SectionKey(filterId, "f");
 		// A folder opened from its tab shows its chats right away, no header.
+		const auto header = int(_lines.size());
+		const auto folderCollapsed = !_filterId && isCollapsed(folderKey);
 		if (!_filterId) {
-			const auto folderCollapsed = isCollapsed(folderKey);
 			_lines.push_back({
 				.kind = Kind::Section,
 				.depth = 0,
@@ -589,9 +611,6 @@ void TreeWidget::rebuild() {
 				.expandable = true,
 				.expanded = !folderCollapsed,
 			});
-			if (folderCollapsed) {
-				continue;
-			}
 		}
 
 		// Chats of this folder, split into bot and non-bot groups.
@@ -612,9 +631,9 @@ void TreeWidget::rebuild() {
 		for (const auto &line : chats) {
 			_lines.push_back(line);
 		}
+		auto own = std::vector<Line>();
 		if (isBotFolder) {
 			// Every owned bot sits here, even one not added to the folder.
-			auto own = std::vector<Line>();
 			for (const auto &id : _ownBots) {
 				addChat(data.history(id), filterId, own);
 			}
@@ -625,6 +644,15 @@ void TreeWidget::rebuild() {
 			_lines.insert(end(_lines), begin(bots), end(bots));
 		} else {
 			addGroup(filterId, "b", u"BOT"_q, bots);
+		}
+		if (!_filterId) {
+			auto inside = chats;
+			inside.insert(end(inside), begin(own), end(own));
+			inside.insert(end(inside), begin(bots), end(bots));
+			setTotals(_lines[header], inside);
+			if (folderCollapsed) {
+				_lines.erase(begin(_lines) + header + 1, end(_lines));
+			}
 		}
 	}
 	if (_selected >= int(_lines.size())) {
@@ -702,6 +730,19 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 		st::popupMenuExpandedSeparator);
 	const auto addAction = Ui::Menu::CreateAddActionCallback(_menu);
 	const auto thread = _lines[index].thread.get();
+	if (const auto history = thread->asHistory()
+		; history && history->peer->isForum()
+			&& !history->peer->isBot()
+			&& history->peer->canCreateTopics()) {
+		const auto controller = _controller;
+		const auto peer = history->peer;
+		addAction(u"새 토픽 만들기"_q, [=] {
+			if (const auto forum = peer->forum()) {
+				controller->show(
+					Box(NewForumTopicBox, controller, forum->history()));
+			}
+		}, &st::menuIconDiscussion);
+	}
 	if (const auto topic = thread->asTopic(); topic && topic->canEdit()) {
 		const auto controller = _controller;
 		const auto history = topic->history();
@@ -760,18 +801,76 @@ void TreeWidget::mouseMoveEvent(QMouseEvent *e) {
 		_dragging = true;
 		stopRipple();
 		setCursor(Qt::ClosedHandCursor);
+		qApp->installEventFilter(this); // Escape cancels, whatever has focus.
 	}
-	if (_dragging && _dragTopic) {
-		updateTopicDrop(e->pos());
-		update();
-	} else if (_dragging) {
+	if (_dragging) {
+		updateDrag(e->pos());
+		updateAutoScroll(e->pos());
+	}
+}
+
+void TreeWidget::updateDrag(QPoint position) {
+	if (_dragTopic) {
+		updateTopicDrop(position);
+	} else {
 		// Only a visible row counts: releasing outside the list cancels.
-		const auto to = (index >= 0 && visibleRegion().contains(e->pos()))
+		const auto index = lineIndexAt(position);
+		const auto to = (index >= 0 && visibleRegion().contains(position))
 			? _lines[index].filterId
 			: FilterId(0);
 		_dropFilter = (to != _dragFrom) ? to : FilterId(0);
-		update();
 	}
+	update();
+}
+
+void TreeWidget::updateAutoScroll(QPoint position) {
+	const auto visible = visibleRegion().boundingRect();
+	_scrollDirection = (position.x() < 0 || position.x() >= width())
+		? 0
+		: (position.y() < visible.top() + RowHeight())
+		? -1
+		: (position.y() > visible.bottom() - RowHeight())
+		? 1
+		: 0;
+	if (!_scrollDirection) {
+		_autoScroll.cancel();
+	} else if (!_autoScroll.isActive()) {
+		_autoScroll.callEach(kAutoScrollInterval);
+	}
+}
+
+void TreeWidget::stopDragging() {
+	_autoScroll.cancel();
+	qApp->removeEventFilter(this);
+	unsetCursor();
+}
+
+void TreeWidget::cancelDrag() {
+	_dragHistory = nullptr;
+	_dragTopic = {};
+	_dropTopic = {};
+	_dropFilter = 0;
+	_dragging = false;
+	stopDragging();
+	update();
+}
+
+bool TreeWidget::eventFilter(QObject *object, QEvent *e) {
+	const auto type = e->type();
+	if (_dragging
+		&& (type == QEvent::KeyPress || type == QEvent::ShortcutOverride)
+		&& static_cast<QKeyEvent*>(e)->key() == Qt::Key_Escape) {
+		if (type == QEvent::KeyPress) {
+			cancelDrag();
+		}
+		e->accept(); // An accepted override still delivers the key press.
+		return true;
+	}
+	return Ui::RpWidget::eventFilter(object, e);
+}
+
+rpl::producer<int> TreeWidget::scrollRequests() const {
+	return _scrollRequests.events();
 }
 
 void TreeWidget::mousePressEvent(QMouseEvent *e) {
@@ -822,7 +921,7 @@ void TreeWidget::mouseReleaseEvent(QMouseEvent *e) {
 	const auto to = std::exchange(_dropFilter, FilterId(0));
 	const auto pressed = std::exchange(_dragTopic, {});
 	const auto target = std::exchange(_dropTopic, {});
-	unsetCursor();
+	stopDragging();
 	if (const auto thread = pressed.get()) {
 		const auto over = target.get();
 		if (!dragged) {
@@ -934,6 +1033,34 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			font->elided(line.text, std::max(right - left, 0)));
 	};
 	const auto left = Scaled(kPadding) + indentDepth(line) * Scaled(kIndent);
+	// Unread count or mention marker, returns the edge left of it.
+	const auto drawBadge = [&](int right) {
+		if (!line.mention && line.unread <= 0) {
+			return right;
+		}
+		const auto label = line.mention
+			? u"@"_q
+			: QString::number(line.unread);
+		const auto font = Zoomed(st::dialogsUnreadFont);
+		const auto badgeWidth = std::max(
+			BadgeHeight(),
+			font->width(label) + BadgeHeight() / 2);
+		const auto badge = QRect(
+			right - badgeWidth,
+			top + (RowHeight() - BadgeHeight()) / 2,
+			badgeWidth,
+			BadgeHeight());
+		const auto quiet = line.muted && !line.mention;
+		p.setPen(Qt::NoPen);
+		p.setBrush(active
+			? (quiet ? st::dialogsUnreadBgMutedActive : st::dialogsUnreadBgActive)
+			: (quiet ? st::dialogsUnreadBgMuted : st::dialogsUnreadBg));
+		p.drawRoundedRect(badge, BadgeHeight() / 2., BadgeHeight() / 2.);
+		p.setFont(font);
+		p.setPen(active ? st::dialogsUnreadFgActive : st::dialogsUnreadFg);
+		p.drawText(badge, Qt::AlignCenter, label);
+		return badge.left() - 6;
+	};
 
 	if (line.kind == Kind::Section) {
 		if (_dragging
@@ -960,11 +1087,19 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			QPointF(chevron + Scaled(kToggleWidth) / 2., rect.center().y() + 1),
 			open,
 			toggleFg->c);
+		auto right = width() - Scaled(kPadding);
+		if (open < 1.) {
+			// A closed section tells what waits inside.
+			const auto was = p.opacity();
+			p.setOpacity(was * (1. - open));
+			right = drawBadge(right);
+			p.setOpacity(was);
+		}
 		p.setPen(line.depth ? toggleFg : nameFg);
 		drawName(
 			Zoomed(st::semiboldFont),
 			chevron + Scaled(kToggleWidth) + Scaled(4),
-			width() - Scaled(kPadding));
+			right);
 		return;
 	}
 
@@ -1037,28 +1172,9 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			toggleFg->c);
 	}
 
-	// Unread count or mention marker on the right edge.
-	auto right = width() - Scaled(kPadding) - (line.expandable ? Scaled(kToggleWidth) + 4 : 0);
-	if (line.mention || line.unread > 0) {
-		const auto label = line.mention
-			? u"@"_q
-			: QString::number(line.unread);
-		p.setFont(Zoomed(st::dialogsUnreadFont));
-		const auto badgeWidth = std::max(
-			BadgeHeight(),
-			Zoomed(st::dialogsUnreadFont)->width(label) + BadgeHeight() / 2);
-		const auto badge = QRect(
-			right - badgeWidth,
-			top + (RowHeight() - BadgeHeight()) / 2,
-			badgeWidth,
-			BadgeHeight());
-		p.setPen(Qt::NoPen);
-		p.setBrush(active ? st::dialogsUnreadBgActive : st::dialogsUnreadBg);
-		p.drawRoundedRect(badge, BadgeHeight() / 2., BadgeHeight() / 2.);
-		p.setPen(active ? st::dialogsUnreadFgActive : st::dialogsUnreadFg);
-		p.drawText(badge, Qt::AlignCenter, label);
-		right = badge.left() - 6;
-	}
+	const auto right = drawBadge(width()
+		- Scaled(kPadding)
+		- (line.expandable ? Scaled(kToggleWidth) + 4 : 0));
 
 	p.setPen(nameFg);
 	drawName(
