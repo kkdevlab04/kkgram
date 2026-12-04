@@ -83,9 +83,9 @@ private:
 		QString iconKey; // Icon key for Chat rows.
 		bool expandable = false;
 		bool expanded = false;
-		int unread = 0;
+		int unread = 0; // From chats and topics that notify.
+		int quiet = 0; // From muted ones.
 		bool mention = false;
-		bool muted = false; // The unread count is from muted chats only.
 		base::weak_ptr<Data::Thread> thread; // Topics can be deleted.
 	};
 	// Identifies a row across rebuilds: folder, collapse key, thread.

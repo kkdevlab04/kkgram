@@ -57,7 +57,7 @@ constexpr auto kRowHeight = 30;
 constexpr auto kIndent = 14;
 constexpr auto kPadding = 12;
 constexpr auto kToggleWidth = 14;
-constexpr auto kBadgeHeight = 18;
+constexpr auto kBadgeHeight = 13;
 constexpr auto kIconWidth = 22;
 constexpr auto kPillSkip = 6;
 constexpr auto kPillRadius = 7;
@@ -536,6 +536,14 @@ void TreeWidget::rebuild() {
 			std::vector<Line> &target) {
 		const auto peer = history->peer;
 		const auto badges = history->chatListBadgesState();
+		auto unread = badges.unreadMuted ? 0 : badges.unreadCounter;
+		auto quiet = badges.unreadMuted ? badges.unreadCounter : 0;
+		if (const auto forum = peer->forum()) {
+			// Telegram's own number counts topics, ours adds up messages.
+			const auto state = forum->topicsList()->unreadState();
+			unread = std::max(state.messages - state.messagesMuted, 0);
+			quiet = state.messagesMuted;
+		}
 		auto line = Line{
 			.kind = Kind::Chat,
 			.depth = 1,
@@ -543,9 +551,9 @@ void TreeWidget::rebuild() {
 				? tr::lng_saved_messages(tr::now)
 				: peer->name()),
 			.filterId = filterId,
-			.unread = badges.unreadCounter,
+			.unread = unread,
+			.quiet = quiet,
 			.mention = badges.mention,
-			.muted = badges.unreadMuted,
 			.thread = base::make_weak(history),
 		};
 		if (peer->isForum()) {
@@ -573,14 +581,15 @@ void TreeWidget::rebuild() {
 				});
 			}
 			for (const auto topic : topics) {
+				const auto state = topic->chatListBadgesState();
 				target.push_back({
 					.kind = Kind::Topic,
 					.depth = 4,
 					.text = topic->title(),
 					.filterId = filterId,
-					.unread = topic->chatListBadgesState().unreadCounter,
-					.mention = topic->chatListBadgesState().mention,
-					.muted = topic->chatListBadgesState().unreadMuted,
+					.unread = state.unreadMuted ? 0 : state.unreadCounter,
+					.quiet = state.unreadMuted ? state.unreadCounter : 0,
+					.mention = state.mention,
 					.thread = base::make_weak(topic),
 				});
 			}
@@ -614,18 +623,15 @@ void TreeWidget::rebuild() {
 		}
 		return onlyBots;
 	}();
-	// Unread of the chats inside, muted ones only when there is nothing else.
+	// Unread of the chats inside, topics are already in their chat's numbers.
 	const auto setTotals = [](Line &header, const std::vector<Line> &lines) {
-		auto loud = 0;
-		auto quiet = 0;
 		for (const auto &line : lines) {
 			if (line.kind == Kind::Chat) {
 				header.mention = header.mention || line.mention;
-				(line.muted ? quiet : loud) += line.unread;
+				header.unread += line.unread;
+				header.quiet += line.quiet;
 			}
 		}
-		header.muted = !loud && quiet;
-		header.unread = loud ? loud : quiet;
 	};
 	const auto addGroup = [&](
 			FilterId filterId,
@@ -1092,57 +1098,81 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 	const auto open = (_slide.animating() && line.key == _slideKey)
 		? (line.expanded ? _slide.value(1.) : (1. - _slide.value(1.)))
 		: (line.expanded ? 1. : 0.);
-	const auto drawName = [&](const style::font &font, int left, int right) {
-		p.setFont(font);
-		p.drawText(
-			QRect(left, top, right - left, RowHeight()),
-			Qt::AlignLeft | Qt::AlignVCenter,
-			font->elided(line.text, std::max(right - left, 0)));
-	};
-	const auto left = Scaled(kPadding) + indentDepth(line) * Scaled(kIndent);
-	// Unread count or mention marker.
-	const auto label = line.mention
+	// Unread counts sit raised right after the name:
+	// red for what notifies, gray for what is muted.
+	const auto loudLabel = line.mention
 		? u"@"_q
 		: (line.unread > 0)
 		? QString::number(line.unread)
 		: QString();
-	const auto quiet = line.muted && !line.mention;
-	const auto badgeWidth = [&](const style::font &font, int height) {
-		return std::max(height, font->width(label) + height / 2);
+	const auto quietLabel = (line.quiet > 0)
+		? QString::number(line.quiet)
+		: QString();
+	const auto unreadFont = Zoomed(st::dialogsUnreadFont);
+	const auto badgeFont = style::font(
+		unreadFont->size() - Scaled(2),
+		unreadFont->flags(),
+		unreadFont->family());
+	const auto badgeGap = Scaled(3);
+	const auto badgeWidth = [&](const QString &label) {
+		return label.isEmpty()
+			? 0
+			: std::max(BadgeHeight(), badgeFont->width(label) + BadgeHeight() / 2);
 	};
-	const auto paintBadge = [&](
-			QRect badge,
+	const auto badgeSpace = [&](const QString &label) {
+		return label.isEmpty() ? 0 : (badgeGap + badgeWidth(label));
+	};
+	const auto drawName = [&](
 			const style::font &font,
-			const style::color &bg,
-			const style::color &fg) {
-		p.setPen(Qt::NoPen);
-		p.setBrush(bg);
-		p.drawRoundedRect(badge, badge.height() / 2., badge.height() / 2.);
+			int left,
+			int right,
+			float64 badges) {
+		const auto taken = (badges > 0.)
+			? (badgeSpace(loudLabel) + badgeSpace(quietLabel))
+			: 0;
+		const auto name = font->elided(
+			line.text,
+			std::max(right - left - taken, 0));
 		p.setFont(font);
-		p.setPen(fg);
-		p.drawText(badge, Qt::AlignCenter, label);
-	};
-	// The badge at the row's right side, returns the edge left of it.
-	const auto drawBadge = [&](int right) {
-		if (label.isEmpty()) {
-			return right;
+		p.drawText(
+			QRect(left, top, std::max(right - left, 0), RowHeight()),
+			Qt::AlignLeft | Qt::AlignVCenter,
+			name);
+		if (!taken) {
+			return;
 		}
-		const auto font = Zoomed(st::dialogsUnreadFont);
-		const auto width = badgeWidth(font, BadgeHeight());
-		const auto badge = QRect(
-			right - width,
-			top + (RowHeight() - BadgeHeight()) / 2,
-			width,
-			BadgeHeight());
-		paintBadge(
-			badge,
-			font,
-			(active
-				? (quiet ? st::dialogsUnreadBgMutedActive : st::dialogsUnreadBgActive)
-				: (quiet ? st::dialogsUnreadBgMuted : st::dialogsUnreadBg)),
+		const auto was = p.opacity();
+		p.setOpacity(was * badges);
+		auto x = std::min(left + font->width(name), right - taken);
+		const auto paint = [&](
+				const QString &label,
+				const style::color &bg,
+				const style::color &fg) {
+			if (label.isEmpty()) {
+				return;
+			}
+			const auto badge = QRect(
+				x + badgeGap,
+				top + (RowHeight() - BadgeHeight()) / 2 - Scaled(4),
+				badgeWidth(label),
+				BadgeHeight());
+			p.setPen(Qt::NoPen);
+			p.setBrush(bg);
+			p.drawRoundedRect(badge, BadgeHeight() / 2., BadgeHeight() / 2.);
+			p.setFont(badgeFont);
+			p.setPen(fg);
+			p.drawText(badge, Qt::AlignCenter, label);
+			x += badgeSpace(label);
+		};
+		paint(loudLabel, st::attentionButtonFg, st::dialogsUnreadFg);
+		paint(
+			quietLabel,
+			active ? st::dialogsUnreadBgMutedActive : st::dialogsUnreadBgMuted,
 			active ? st::dialogsUnreadFgActive : st::dialogsUnreadFg);
-		return badge.left() - 6;
+		p.setOpacity(was);
 	};
+
+	const auto left = Scaled(kPadding) + indentDepth(line) * Scaled(kIndent);
 
 	if (line.kind == Kind::Section) {
 		if (_dragging
@@ -1169,19 +1199,12 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			QPointF(chevron + Scaled(kToggleWidth) / 2., rect.center().y() + 1),
 			open,
 			toggleFg->c);
-		auto right = width() - Scaled(kPadding);
-		if (open < 1.) {
-			// A closed section tells what waits inside.
-			const auto was = p.opacity();
-			p.setOpacity(was * (1. - open));
-			right = drawBadge(right);
-			p.setOpacity(was);
-		}
 		p.setPen(line.depth ? toggleFg : nameFg);
 		drawName(
 			Zoomed(st::semiboldFont),
 			chevron + Scaled(kToggleWidth) + Scaled(4),
-			right);
+			width() - Scaled(kPadding),
+			1. - open); // A closed section tells what waits inside.
 		return;
 	}
 
@@ -1254,46 +1277,16 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			toggleFg->c);
 	}
 
-	const auto nameFont = line.unread > 0
-		? Zoomed(st::semiboldFont)
-		: Zoomed(st::dialogsTextFont);
-	const auto edge = width()
-		- Scaled(kPadding)
-		- (line.expandable ? Scaled(kToggleWidth) + 4 : 0);
-	if (line.kind == Kind::Topic && !label.isEmpty()) {
-		// A topic's count is a small red dot raised right after its name.
-		const auto base = Zoomed(st::dialogsUnreadFont);
-		const auto font = style::font(
-			base->size() - Scaled(2),
-			base->flags(),
-			base->family());
-		const auto height = BadgeHeight() - Scaled(5);
-		const auto dot = badgeWidth(font, height);
-		const auto gap = Scaled(3);
-		const auto nameRight = edge - dot - gap;
-		const auto used = std::min(
-			nameFont->width(line.text),
-			std::max(nameRight - nameLeft, 0));
-		p.setPen(nameFg);
-		drawName(nameFont, nameLeft, nameRight);
-		paintBadge(
-			QRect(
-				std::min(nameLeft + used + gap, edge - dot),
-				top + (RowHeight() - height) / 2 - Scaled(4),
-				dot,
-				height),
-			font,
-			(!quiet
-				? st::attentionButtonFg
-				: active
-				? st::dialogsUnreadBgMutedActive
-				: st::dialogsUnreadBgMuted),
-			(quiet && active) ? st::dialogsUnreadFgActive : st::dialogsUnreadFg);
-	} else {
-		const auto right = drawBadge(edge);
-		p.setPen(nameFg);
-		drawName(nameFont, nameLeft, right);
-	}
+	p.setPen(nameFg);
+	drawName(
+		(line.unread > 0 || line.quiet > 0)
+			? Zoomed(st::semiboldFont)
+			: Zoomed(st::dialogsTextFont),
+		nameLeft,
+		width()
+			- Scaled(kPadding)
+			- (line.expandable ? Scaled(kToggleWidth) + 4 : 0),
+		1.);
 
 	if (_dragging
 		&& _dropTopic
