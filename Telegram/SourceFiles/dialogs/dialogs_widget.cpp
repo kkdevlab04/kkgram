@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "dialogs/dialogs_widget.h"
+#include "dialogs/dialogs_view_options.h"
 
 #include "api/api_authorizations.h"
 #include "api/api_chat_filters.h"
@@ -2055,7 +2056,7 @@ void Widget::updateHasFocus(not_null<QWidget*> focused) {
 }
 
 void Widget::toggleFiltersMenu(bool enabled) {
-	if (_layout == Layout::Child) {
+	if (_layout == Layout::Child || !FolderTabsShown()) {
 		enabled = false;
 	}
 	if (const auto id = controller()->windowId()

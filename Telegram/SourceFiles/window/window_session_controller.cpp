@@ -85,6 +85,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_thread.h"
 #include "data/data_user.h"
 #include "data/data_web_page.h"
+#include "dialogs/dialogs_view_options.h"
 #include "dialogs/ui/chat_search_in.h"
 #include "history/view/history_view_chat_section.h"
 #include "history/view/history_view_scheduled_section.h"
@@ -1841,6 +1842,10 @@ SessionController::SessionController(
 	}, lifetime());
 
 	const auto processFiltersMenu = [this] {
+		// Without tabs there is no way back from a folder, so show them all.
+		if (!Dialogs::FolderTabsShown() && activeChatsFilterCurrent()) {
+			setActiveChatsFilter(FilterId(0));
+		}
 		if (SessionNavigation::session().data().chatsFilters().has()) {
 			const auto isHorizontal
 				= Core::App().settings().chatFiltersHorizontal()
@@ -1855,7 +1860,8 @@ SessionController::SessionController(
 	rpl::merge(
 		enoughSpaceForFiltersValue() | rpl::skip(1) | rpl::to_empty,
 		Core::App().settings().chatFiltersHorizontalChanges() | rpl::to_empty,
-		session->data().chatsFilters().changed()
+		session->data().chatsFilters().changed(),
+		Dialogs::ViewOptionsChanges()
 	) | rpl::on_next([=] {
 		if (!_filtersActivated) {
 			processFiltersMenu();
@@ -2205,6 +2211,7 @@ void SessionController::setupShortcuts() {
 }
 
 void SessionController::toggleFiltersMenu(bool enabled) {
+	enabled = enabled && Dialogs::FolderTabsShown();
 	if (!_isPrimary || (!enabled == !_filters)) {
 		return;
 	} else if (enabled) {

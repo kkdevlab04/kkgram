@@ -1,5 +1,6 @@
 // Left-column folder tree: folder sections, BOT subsections, forum topics.
 #include "dialogs/dialogs_tree_widget.h"
+#include "dialogs/dialogs_view_options.h"
 
 #include "apiwrap.h"
 #include "boxes/choose_filter_box.h"
@@ -24,6 +25,7 @@
 #include "main/main_session.h"
 #include "lang/lang_keys.h"
 #include "main/main_session_settings.h"
+#include "settings.h"
 #include "ui/effects/animation_value.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/empty_userpic.h"
@@ -37,6 +39,7 @@
 #include "styles/style_dialogs.h"
 #include "styles/style_menu_icons.h"
 
+#include <QtCore/QFile>
 #include <QtGui/QContextMenuEvent>
 #include <QtGui/QKeyEvent>
 #include <QtGui/QCursor>
@@ -142,7 +145,71 @@ const auto kIcons = QStringList{
 	return u"%1:%2"_q.arg(kind).arg(filterId);
 }
 
+struct ViewOptions {
+	bool folderTabs = false;
+	bool topicTabs = false;
+};
+
+[[nodiscard]] QString ViewOptionsPath() {
+	return cWorkingDir() + u"tdata/kk_view_options"_q;
+}
+
+// Two flags as "0"/"1", both strips are hidden until switched on.
+[[nodiscard]] ViewOptions &CurrentViewOptions() {
+	static auto result = [] {
+		auto file = QFile(ViewOptionsPath());
+		const auto bytes = file.open(QIODevice::ReadOnly)
+			? file.readAll()
+			: QByteArray();
+		return ViewOptions{
+			.folderTabs = (bytes.size() > 0) && (bytes[0] == '1'),
+			.topicTabs = (bytes.size() > 1) && (bytes[1] == '1'),
+		};
+	}();
+	return result;
+}
+
+[[nodiscard]] rpl::event_stream<> &ViewOptionsStream() {
+	static auto result = rpl::event_stream<>();
+	return result;
+}
+
+void SaveViewOptions() {
+	const auto &options = CurrentViewOptions();
+	auto file = QFile(ViewOptionsPath());
+	if (file.open(QIODevice::WriteOnly)) {
+		const char bytes[] = {
+			options.folderTabs ? '1' : '0',
+			options.topicTabs ? '1' : '0',
+		};
+		file.write(bytes, sizeof(bytes));
+	}
+	ViewOptionsStream().fire({});
+}
+
 } // namespace
+
+bool FolderTabsShown() {
+	return CurrentViewOptions().folderTabs;
+}
+
+bool TopicTabsShown() {
+	return CurrentViewOptions().topicTabs;
+}
+
+void SetFolderTabsShown(bool shown) {
+	CurrentViewOptions().folderTabs = shown;
+	SaveViewOptions();
+}
+
+void SetTopicTabsShown(bool shown) {
+	CurrentViewOptions().topicTabs = shown;
+	SaveViewOptions();
+}
+
+rpl::producer<> ViewOptionsChanges() {
+	return ViewOptionsStream().events();
+}
 
 TreeWidget::TreeWidget(
 	QWidget *parent,

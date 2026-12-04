@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "settings/sections/settings_chat.h"
+#include "dialogs/dialogs_view_options.h"
 
 #include "base/platform/base_platform_info.h"
 #include "base/timer_rpl.h"
@@ -2601,6 +2602,36 @@ void SetupThemeSettings(
 		Local::writeSettings();
 		Core::Restart();
 	}, container->lifetime());
+
+	const auto addStrip = [&](
+			const QString &title,
+			const style::icon *icon,
+			bool (*shown)(),
+			void (*set)(bool)) {
+		AddButtonWithIcon(
+			container,
+			rpl::single(title),
+			st::settingsButton,
+			{ icon }
+		)->toggleOn(
+			rpl::single(shown())
+		)->toggledChanges(
+		) | rpl::filter([=](bool checked) {
+			return (checked != shown());
+		}) | rpl::on_next([=](bool checked) {
+			set(checked);
+		}, container->lifetime());
+	};
+	addStrip(
+		u"폴더 탭 줄 보이기"_q,
+		&st::menuIconShowInFolder,
+		Dialogs::FolderTabsShown,
+		Dialogs::SetFolderTabsShown);
+	addStrip(
+		u"토픽 탭 줄 보이기"_q,
+		&st::menuIconTopics,
+		Dialogs::TopicTabsShown,
+		Dialogs::SetTopicTabsShown);
 
 	Ui::AddSkip(container, st::settingsCheckboxesSkip);
 }

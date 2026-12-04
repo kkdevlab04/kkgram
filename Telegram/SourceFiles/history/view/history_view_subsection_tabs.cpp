@@ -6,6 +6,7 @@ For license and copyright information please follow this link:
 https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "history/view/history_view_subsection_tabs.h"
+#include "dialogs/dialogs_view_options.h"
 
 #include "apiwrap.h"
 #include "base/qt/qt_key_modifiers.h"
@@ -99,6 +100,12 @@ SubsectionTabs::SubsectionTabs(
 	track();
 	refreshSlice();
 	setup(parent);
+	setVisible(true);
+
+	Dialogs::ViewOptionsChanges() | rpl::on_next([=] {
+		setVisible(true);
+		_layoutRequests.fire({});
+	}, _lifetime);
 
 	session().data().pinnedDialogsOrderUpdated() | rpl::on_next([=] {
 		_refreshed.fire({});
@@ -815,16 +822,25 @@ rpl::producer<> SubsectionTabs::layoutRequests() const {
 	return _layoutRequests.events();
 }
 
+bool SubsectionTabs::concealed() const {
+	const auto peer = _history->peer;
+	return !Dialogs::TopicTabsShown() && peer->isForum() && !peer->isBot();
+}
+
 int SubsectionTabs::leftSkip() const {
-	return _vertical ? _vertical->width() : 0;
+	return (_vertical && !concealed()) ? _vertical->width() : 0;
 }
 
 int SubsectionTabs::topSkip() const {
-	return _horizontal ? (_horizontal->height() - st::lineWidth) : 0;
+	return (_horizontal && !concealed())
+		? (_horizontal->height() - st::lineWidth)
+		: 0;
 }
 
 int SubsectionTabs::bottomSkip() const {
-	return _bottom ? (_bottom->height() - st::lineWidth) : 0;
+	return (_bottom && !concealed())
+		? (_bottom->height() - st::lineWidth)
+		: 0;
 }
 
 void SubsectionTabs::raise() {
@@ -845,8 +861,8 @@ void SubsectionTabs::hide() {
 void SubsectionTabs::setVisible(bool shown) {
 	Expects((_horizontal || _vertical || _bottom) && _shadow);
 
-	activeWidget()->setVisible(shown);
-	_shadow->setVisible(shown);
+	activeWidget()->setVisible(shown && !concealed());
+	_shadow->setVisible(shown && !concealed());
 }
 
 void SubsectionTabs::track() {
@@ -1065,9 +1081,8 @@ bool SubsectionTabs::switchTo(
 	_active = thread;
 	const auto widget = activeWidget();
 	widget->setParent(parent);
-	widget->show();
 	_shadow->setParent(parent);
-	_shadow->show();
+	setVisible(true);
 	_refreshed.fire({});
 	return true;
 }

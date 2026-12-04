@@ -159,6 +159,9 @@ private:
 	rpl::event_stream<> _refreshed;
 	rpl::event_stream<> _scrollCheckRequests;
 
+	// A group forum's strip while the left tree lists the same topics.
+	[[nodiscard]] bool concealed() const;
+
 	rpl::lifetime _lifetime;
 
 };
