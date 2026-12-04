@@ -50,6 +50,7 @@ namespace {
 constexpr auto kSubSuperMultiplier = 0.75;
 
 QString Custom;
+float64 LetterSpacing = 0.;
 
 } // namespace
 
@@ -60,6 +61,10 @@ const QString &SystemFontTag() {
 
 void SetCustomFont(const QString &font) {
 	Custom = font;
+}
+
+void SetLetterSpacing(float64 spacing) {
+	LetterSpacing = spacing;
 }
 
 namespace internal {
@@ -367,6 +372,11 @@ struct Metrics {
 		font.setItalic(flags & FontFlag::Italic);
 		font.setUnderline(flags & FontFlag::Underline);
 		font.setStrikeOut(flags & FontFlag::StrikeOut);
+	}
+	if (LetterSpacing != 0.) {
+		font.setLetterSpacing(
+			QFont::AbsoluteSpacing,
+			LetterSpacing * size / 13.);
 	}
 
 	const auto index = (family == Custom) ? 0 : RegisterFontFamily(family);

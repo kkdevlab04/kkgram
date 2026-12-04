@@ -21,6 +21,9 @@ namespace style {
 
 [[nodiscard]] const QString &SystemFontTag();
 void SetCustomFont(const QString &font);
+// Pixels added between letters of a 13px font, other sizes in proportion.
+// Takes effect for fonts created afterwards, so call before StartFonts().
+void SetLetterSpacing(float64 spacing);
 
 enum class FontFlag : uchar {
 	Bold       = 0x01,
