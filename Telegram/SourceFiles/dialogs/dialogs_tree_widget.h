@@ -4,19 +4,25 @@
 #include "base/unique_qptr.h"
 #include "data/data_peer_id.h"
 #include "dialogs/dialogs_common.h"
+#include "ui/effects/animations.h"
 #include "ui/rp_widget.h"
 
 #include <QtCore/QString>
 #include <QtGui/QImage>
 #include <QtCore/QStringList>
+#include <map>
+#include <memory>
+#include <tuple>
 #include <vector>
 
 class History;
+class Painter;
 class QKeyEvent;
 class QContextMenuEvent;
 
 namespace Ui {
 class PopupMenu;
+class RippleAnimation;
 } // namespace Ui
 
 namespace Window {
@@ -34,6 +40,7 @@ public:
 	TreeWidget(
 		QWidget *parent,
 		not_null<Window::SessionController*> controller);
+	~TreeWidget();
 
 	// 0 means "all chats": every folder is shown as its own section.
 	void setFilter(FilterId filterId);
@@ -71,10 +78,19 @@ private:
 		bool mention = false;
 		Data::Thread *thread = nullptr;
 	};
+	// Identifies a row across rebuilds: folder, collapse key, thread.
+	using LineId = std::tuple<FilterId, QString, const void*>;
+
+	[[nodiscard]] static LineId IdOf(const Line &line);
+	[[nodiscard]] float64 hoverValue(const LineId &id) const;
+	void setHovered(int index);
+	void startRipple(int index, QPoint position);
+	void stopRipple();
+	void paintLine(Painter &p, int index, int top);
 
 	[[nodiscard]] int lineIndexAt(QPoint position) const;
 	[[nodiscard]] bool isCollapsed(const QString &key) const;
-	void toggleCollapsed(const QString &key);
+	void toggleCollapsed(QString key);
 	void moveSelection(int delta);
 	void openLine(int index);
 	void saveState();
@@ -91,7 +107,13 @@ private:
 	FilterId _filterId = 0;
 	std::vector<Line> _lines;
 	QStringList _collapsed;
-	int _hovered = -1;
+	LineId _hovered;
+	std::map<LineId, Ui::Animations::Simple> _hoverFades;
+	std::unique_ptr<Ui::RippleAnimation> _ripple;
+	LineId _rippleId;
+	std::map<LineId, int> _slideFrom; // Row tops before the last toggle.
+	Ui::Animations::Simple _slide;
+	QString _slideKey; // Collapse key that was toggled.
 	int _selected = -1;
 	std::vector<PeerId> _ownBots;
 	History *_dragHistory = nullptr; // Pressed chat row, may become a drag.

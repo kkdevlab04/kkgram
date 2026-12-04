@@ -20,6 +20,8 @@
 #include "main/main_session.h"
 #include "lang/lang_keys.h"
 #include "main/main_session_settings.h"
+#include "ui/effects/animation_value.h"
+#include "ui/effects/ripple_animation.h"
 #include "ui/layers/generic_box.h"
 #include "ui/painter.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
@@ -36,6 +38,7 @@
 #include <QtWidgets/QApplication>
 
 #include <algorithm>
+#include <array>
 
 namespace Dialogs {
 namespace {
@@ -47,6 +50,10 @@ constexpr auto kPadding = 12;
 constexpr auto kToggleWidth = 14;
 constexpr auto kBadgeHeight = 18;
 constexpr auto kIconWidth = 22;
+constexpr auto kPillSkip = 6;
+constexpr auto kPillRadius = 7;
+constexpr auto kHoverDuration = crl::time(150);
+constexpr auto kSlideDuration = crl::time(220);
 
 [[nodiscard]] int Scaled(int value) {
 	return style::ConvertScale(value);
@@ -68,6 +75,37 @@ constexpr auto kIconWidth = 22;
 			font->flags(),
 			font->family())
 		: font;
+}
+
+// Rounded background of a row, inset from the column edges.
+[[nodiscard]] QRect PillRect(int top, int width) {
+	return QRect(0, top, width, RowHeight()).marginsRemoved(
+		{ Scaled(kPillSkip), Scaled(1), Scaled(kPillSkip), Scaled(1) });
+}
+
+// Points right when closed (open == 0), down when open (open == 1).
+void PaintChevron(
+		QPainter &p,
+		QPointF center,
+		float64 open,
+		const QColor &color) {
+	const auto size = float64(Scaled(4));
+	const auto points = std::array{
+		QPointF(-size, -size / 2.),
+		QPointF(0., size / 2.),
+		QPointF(size, -size / 2.),
+	};
+	p.save();
+	p.setPen(QPen(
+		color,
+		Scaled(16) / 10.,
+		Qt::SolidLine,
+		Qt::RoundCap,
+		Qt::RoundJoin));
+	p.translate(center);
+	p.rotate((open - 1.) * 90.);
+	p.drawPolyline(points.data(), int(points.size()));
+	p.restore();
 }
 
 // Icons a folder section can be marked with, picked from its header.
@@ -99,6 +137,62 @@ TreeWidget::TreeWidget(
 	}, lifetime());
 	rebuild();
 	requestOwnBots();
+}
+
+TreeWidget::~TreeWidget() = default;
+
+TreeWidget::LineId TreeWidget::IdOf(const Line &line) {
+	return { line.filterId, line.key, line.thread };
+}
+
+float64 TreeWidget::hoverValue(const LineId &id) const {
+	const auto target = (id == _hovered) ? 1. : 0.;
+	const auto i = _hoverFades.find(id);
+	return (i != end(_hoverFades)) ? i->second.value(target) : target;
+}
+
+void TreeWidget::setHovered(int index) {
+	if (!_dragging) {
+		setCursor((index >= 0) ? style::cur_pointer : style::cur_default);
+	}
+	const auto id = (index >= 0) ? IdOf(_lines[index]) : LineId();
+	if (id == _hovered) {
+		return;
+	}
+	const auto fade = [&](const LineId &target, float64 from, float64 to) {
+		if (target == LineId()) {
+			return;
+		}
+		auto &animation = _hoverFades[target];
+		animation.start(
+			[=] { update(); },
+			animation.value(from),
+			to,
+			kHoverDuration);
+	};
+	fade(_hovered, 1., 0.);
+	fade(id, 0., 1.);
+	_hovered = id;
+	update();
+}
+
+void TreeWidget::startRipple(int index, QPoint position) {
+	const auto pill = PillRect(index * RowHeight(), width());
+	if (pill.isEmpty()) {
+		return;
+	}
+	_rippleId = IdOf(_lines[index]);
+	_ripple = std::make_unique<Ui::RippleAnimation>(
+		st::dialogsRipple,
+		Ui::RippleAnimation::RoundRectMask(pill.size(), Scaled(kPillRadius)),
+		[=] { update(); });
+	_ripple->add(position - pill.topLeft());
+}
+
+void TreeWidget::stopRipple() {
+	if (_ripple) {
+		_ripple->lastStop();
+	}
 }
 
 // The server knows which bots this account owns, with or without a chat.
@@ -165,7 +259,11 @@ bool TreeWidget::isCollapsed(const QString &key) const {
 	return _collapsed.contains(key);
 }
 
-void TreeWidget::toggleCollapsed(const QString &key) {
+void TreeWidget::toggleCollapsed(QString key) {
+	auto from = std::map<LineId, int>();
+	for (auto i = 0; i != int(_lines.size()); ++i) {
+		from.emplace(IdOf(_lines[i]), i * RowHeight());
+	}
 	if (_collapsed.contains(key)) {
 		_collapsed.removeAll(key);
 	} else {
@@ -173,6 +271,14 @@ void TreeWidget::toggleCollapsed(const QString &key) {
 	}
 	saveState();
 	rebuild();
+	_slideFrom = std::move(from);
+	_slideKey = key;
+	_slide.start(
+		[=] { update(); },
+		0.,
+		1.,
+		kSlideDuration,
+		anim::easeOutCubic);
 }
 
 void TreeWidget::saveState() {
@@ -478,17 +584,14 @@ int TreeWidget::lineIndexAt(QPoint position) const {
 }
 
 void TreeWidget::leaveEventHook(QEvent *e) {
-	_hovered = -1;
-	update();
+	setHovered(-1);
+	stopRipple();
 	Ui::RpWidget::leaveEventHook(e);
 }
 
 void TreeWidget::mouseMoveEvent(QMouseEvent *e) {
 	const auto index = lineIndexAt(e->pos());
-	if (index != _hovered) {
-		_hovered = index;
-		update();
-	}
+	setHovered(index);
 	if (!_dragHistory || !(e->buttons() & Qt::LeftButton)) {
 		return;
 	}
@@ -496,6 +599,7 @@ void TreeWidget::mouseMoveEvent(QMouseEvent *e) {
 		&& (e->pos() - _pressPosition).manhattanLength()
 			>= QApplication::startDragDistance()) {
 		_dragging = true;
+		stopRipple();
 		setCursor(Qt::ClosedHandCursor);
 	}
 	if (_dragging) {
@@ -514,6 +618,7 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 		return;
 	}
 	_selected = index;
+	startRipple(index, e->pos());
 	const auto line = _lines[index];
 	const auto x = e->pos().x();
 	const auto left = Scaled(kPadding) + line.depth * Scaled(kIndent);
@@ -544,6 +649,7 @@ void TreeWidget::mouseReleaseEvent(QMouseEvent *e) {
 	if (e->button() != Qt::LeftButton) {
 		return;
 	}
+	stopRipple();
 	const auto history = std::exchange(_dragHistory, nullptr);
 	const auto dragged = std::exchange(_dragging, false);
 	const auto to = std::exchange(_dropFilter, FilterId(0));
@@ -564,94 +670,165 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 	const auto clip = e->rect();
 	p.fillRect(clip, st::dialogsBg);
 
-	const auto first = std::max(0, clip.top() / RowHeight());
-	const auto last = std::min(
-		int(_lines.size()) - 1,
-		clip.bottom() / RowHeight());
-	for (auto i = first; i <= last; ++i) {
-		const auto &line = _lines[i];
-		const auto top = i * RowHeight();
-		const auto rect = QRect(0, top, width(), RowHeight());
-		if (i == _selected) {
-			p.fillRect(rect, st::dialogsBgActive);
-		} else if (i == _hovered) {
-			p.fillRect(rect, st::dialogsBgOver);
-		}
-		const auto left = Scaled(kPadding) + line.depth * Scaled(kIndent);
-
-		if (line.kind == Kind::Section) {
-			if (_dragging
-				&& _dropFilter
-				&& line.depth == 0
-				&& line.filterId == _dropFilter) {
-				p.setPen(QPen(st::dialogsBgActive->c, 2));
-				p.setBrush(Qt::NoBrush);
-				p.drawRect(rect.adjusted(1, 1, -1, -1));
+	const auto sliding = _slide.animating();
+	const auto progress = _slide.value(1.);
+	// Bottom-up: after a toggle rows travel from their old place, and a row
+	// that just appeared stays clipped above the travelling one below it.
+	auto limit = height();
+	for (auto i = int(_lines.size()) - 1; i >= 0; --i) {
+		auto top = i * RowHeight();
+		if (!sliding) {
+			if (top <= clip.bottom() && top + RowHeight() > clip.top()) {
+				paintLine(p, i, top);
 			}
-			p.setFont(Zoomed(st::semiboldFont));
-			p.setPen(st::dialogsNameFg);
-			const auto icon = iconOf(line.key);
-			p.drawText(
-				QRect(left, top, Scaled(kIconWidth), RowHeight()),
-				Qt::AlignCenter,
-				icon.isEmpty() ? u"+"_q : icon);
-			p.drawText(
-				QRect(left + Scaled(kIconWidth), top, width() - left - Scaled(kIconWidth), RowHeight()),
-				Qt::AlignLeft | Qt::AlignVCenter,
-				(line.expanded ? u"▾ "_q : u"▸ "_q) + line.text);
 			continue;
 		}
-
-		const auto nameLeft = Scaled(kPadding) + Scaled(kIconWidth) + (line.depth + 1) * Scaled(kIndent)
-			- (line.kind == Kind::Topic ? st::defaultForumTopicIcon.size + 2 : 0);
-		const auto icon = iconOf(line.iconKey);
-		if (!icon.isEmpty()) {
-			p.setFont(Zoomed(st::dialogsTextFont));
-			p.drawText(
-				QRect(nameLeft - Scaled(kIconWidth) - 2, top, Scaled(kIconWidth), RowHeight()),
-				Qt::AlignRight | Qt::AlignVCenter,
-				icon);
+		const auto was = _slideFrom.find(IdOf(_lines[i]));
+		if (was != end(_slideFrom)) {
+			top = anim::interpolate(was->second, top, progress);
+			paintLine(p, i, top);
+			limit = top;
+		} else {
+			p.save();
+			p.setClipRect(QRect(0, 0, width(), limit), Qt::IntersectClip);
+			p.setOpacity(progress);
+			paintLine(p, i, top);
+			p.restore();
 		}
-		if (line.expandable) {
-			p.setFont(Zoomed(st::dialogsTextFont));
-			p.setPen(st::dialogsTextFg);
-			p.drawText(
-				QRect(width() - Scaled(kPadding) - Scaled(kToggleWidth), top, Scaled(kToggleWidth), RowHeight()),
-				Qt::AlignRight | Qt::AlignVCenter,
-				line.expanded ? u"▾"_q : u"▸"_q);
-		}
-		// Names line up under the folder name, past the folder icon slot.
-
-		// Unread count or mention marker on the right edge.
-		auto right = width() - Scaled(kPadding) - (line.expandable ? Scaled(kToggleWidth) + 4 : 0);
-		if (line.mention || line.unread > 0) {
-			const auto label = line.mention
-				? u"@"_q
-				: QString::number(line.unread);
-			p.setFont(Zoomed(st::dialogsUnreadFont));
-			const auto badgeWidth = std::max(
-				BadgeHeight(),
-				Zoomed(st::dialogsUnreadFont)->width(label) + BadgeHeight() / 2);
-			const auto badge = QRect(
-				right - badgeWidth,
-				top + (RowHeight() - BadgeHeight()) / 2,
-				badgeWidth,
-				BadgeHeight());
-			p.setPen(Qt::NoPen);
-			p.setBrush(st::dialogsUnreadBg);
-			p.drawRoundedRect(badge, BadgeHeight() / 2, BadgeHeight() / 2);
-			p.setPen(st::dialogsUnreadFg);
-			p.drawText(badge, Qt::AlignCenter, label);
-			right = badge.left() - 6;
-		}
-
-		p.setFont(line.unread > 0 ? Zoomed(st::semiboldFont) : Zoomed(st::dialogsTextFont));
-		p.setPen(st::dialogsNameFg);
-		p.drawText(
-			QRect(nameLeft, top, right - nameLeft, RowHeight()),
-			Qt::AlignLeft | Qt::AlignVCenter,
-			line.text);
 	}
+}
+
+void TreeWidget::paintLine(Painter &p, int index, int top) {
+	const auto &line = _lines[index];
+	const auto id = IdOf(line);
+	const auto rect = QRect(0, top, width(), RowHeight());
+	const auto pill = PillRect(top, width());
+	const auto radius = Scaled(kPillRadius);
+	const auto selected = (index == _selected);
+	// Only an opened chat or topic gets the accent color.
+	const auto active = selected && (line.kind != Kind::Section);
+	const auto hover = hoverValue(id);
+	const auto opacity = p.opacity();
+	auto hq = PainterHighQualityEnabler(p);
+
+	p.setPen(Qt::NoPen);
+	if (selected) {
+		p.setBrush(active ? st::dialogsBgActive : st::dialogsBgOver);
+		p.drawRoundedRect(pill, radius, radius);
+	} else if (hover > 0.) {
+		p.setOpacity(opacity * hover);
+		p.setBrush(st::dialogsBgOver);
+		p.drawRoundedRect(pill, radius, radius);
+		p.setOpacity(opacity);
+	}
+	if (_ripple && id == _rippleId) {
+		_ripple->paint(
+			p,
+			pill.x(),
+			pill.y(),
+			width(),
+			active ? &st::dialogsRippleBgActive->c : nullptr);
+		p.setOpacity(opacity);
+		if (_ripple->empty()) {
+			_ripple = nullptr;
+		}
+	}
+
+	const auto nameFg = active ? st::dialogsNameFgActive : st::dialogsNameFg;
+	const auto toggleFg = active ? st::dialogsNameFgActive : st::dialogsTextFg;
+	const auto open = (_slide.animating() && line.key == _slideKey)
+		? (line.expanded ? _slide.value(1.) : (1. - _slide.value(1.)))
+		: (line.expanded ? 1. : 0.);
+	const auto drawName = [&](const style::font &font, int left, int right) {
+		p.setFont(font);
+		p.drawText(
+			QRect(left, top, right - left, RowHeight()),
+			Qt::AlignLeft | Qt::AlignVCenter,
+			font->elided(line.text, std::max(right - left, 0)));
+	};
+	const auto left = Scaled(kPadding) + line.depth * Scaled(kIndent);
+
+	if (line.kind == Kind::Section) {
+		if (_dragging
+			&& _dropFilter
+			&& line.depth == 0
+			&& line.filterId == _dropFilter) {
+			p.setPen(QPen(st::dialogsBgActive->c, Scaled(2)));
+			p.setBrush(Qt::NoBrush);
+			p.drawRoundedRect(pill.adjusted(1, 1, -1, -1), radius, radius);
+		}
+		const auto icon = iconOf(line.key);
+		// An empty icon slot shows its "+" only under the mouse.
+		p.setOpacity(icon.isEmpty() ? (opacity * hover) : opacity);
+		p.setFont(Zoomed(st::semiboldFont));
+		p.setPen(icon.isEmpty() ? st::dialogsTextFg : nameFg);
+		p.drawText(
+			QRect(left, top, Scaled(kIconWidth), RowHeight()),
+			Qt::AlignCenter,
+			icon.isEmpty() ? u"+"_q : icon);
+		p.setOpacity(opacity);
+		const auto chevron = left + Scaled(kIconWidth);
+		PaintChevron(
+			p,
+			QPointF(chevron + Scaled(kToggleWidth) / 2., rect.center().y() + 1),
+			open,
+			toggleFg->c);
+		p.setPen(line.depth ? toggleFg : nameFg);
+		drawName(
+			Zoomed(st::semiboldFont),
+			chevron + Scaled(kToggleWidth) + Scaled(4),
+			width() - Scaled(kPadding));
+		return;
+	}
+
+	// Names line up under the folder name, past the folder icon slot.
+	const auto nameLeft = Scaled(kPadding) + Scaled(kIconWidth) + (line.depth + 1) * Scaled(kIndent)
+		- (line.kind == Kind::Topic ? st::defaultForumTopicIcon.size + 2 : 0);
+	const auto icon = iconOf(line.iconKey);
+	if (!icon.isEmpty()) {
+		p.setFont(Zoomed(st::dialogsTextFont));
+		p.setPen(nameFg);
+		p.drawText(
+			QRect(nameLeft - Scaled(kIconWidth) - 2, top, Scaled(kIconWidth), RowHeight()),
+			Qt::AlignRight | Qt::AlignVCenter,
+			icon);
+	}
+	if (line.expandable) {
+		PaintChevron(
+			p,
+			QPointF(width() - Scaled(kPadding) - Scaled(kToggleWidth) / 2., rect.center().y() + 1),
+			open,
+			toggleFg->c);
+	}
+
+	// Unread count or mention marker on the right edge.
+	auto right = width() - Scaled(kPadding) - (line.expandable ? Scaled(kToggleWidth) + 4 : 0);
+	if (line.mention || line.unread > 0) {
+		const auto label = line.mention
+			? u"@"_q
+			: QString::number(line.unread);
+		p.setFont(Zoomed(st::dialogsUnreadFont));
+		const auto badgeWidth = std::max(
+			BadgeHeight(),
+			Zoomed(st::dialogsUnreadFont)->width(label) + BadgeHeight() / 2);
+		const auto badge = QRect(
+			right - badgeWidth,
+			top + (RowHeight() - BadgeHeight()) / 2,
+			badgeWidth,
+			BadgeHeight());
+		p.setPen(Qt::NoPen);
+		p.setBrush(active ? st::dialogsUnreadBgActive : st::dialogsUnreadBg);
+		p.drawRoundedRect(badge, BadgeHeight() / 2., BadgeHeight() / 2.);
+		p.setPen(active ? st::dialogsUnreadFgActive : st::dialogsUnreadFg);
+		p.drawText(badge, Qt::AlignCenter, label);
+		right = badge.left() - 6;
+	}
+
+	p.setPen(nameFg);
+	drawName(
+		line.unread > 0 ? Zoomed(st::semiboldFont) : Zoomed(st::dialogsTextFont),
+		nameLeft,
+		right);
 }
 
 } // namespace Dialogs
