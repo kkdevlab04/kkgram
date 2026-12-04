@@ -1100,32 +1100,47 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			font->elided(line.text, std::max(right - left, 0)));
 	};
 	const auto left = Scaled(kPadding) + indentDepth(line) * Scaled(kIndent);
-	// Unread count or mention marker, returns the edge left of it.
+	// Unread count or mention marker.
+	const auto label = line.mention
+		? u"@"_q
+		: (line.unread > 0)
+		? QString::number(line.unread)
+		: QString();
+	const auto quiet = line.muted && !line.mention;
+	const auto badgeWidth = [&](const style::font &font, int height) {
+		return std::max(height, font->width(label) + height / 2);
+	};
+	const auto paintBadge = [&](
+			QRect badge,
+			const style::font &font,
+			const style::color &bg,
+			const style::color &fg) {
+		p.setPen(Qt::NoPen);
+		p.setBrush(bg);
+		p.drawRoundedRect(badge, badge.height() / 2., badge.height() / 2.);
+		p.setFont(font);
+		p.setPen(fg);
+		p.drawText(badge, Qt::AlignCenter, label);
+	};
+	// The badge at the row's right side, returns the edge left of it.
 	const auto drawBadge = [&](int right) {
-		if (!line.mention && line.unread <= 0) {
+		if (label.isEmpty()) {
 			return right;
 		}
-		const auto label = line.mention
-			? u"@"_q
-			: QString::number(line.unread);
 		const auto font = Zoomed(st::dialogsUnreadFont);
-		const auto badgeWidth = std::max(
-			BadgeHeight(),
-			font->width(label) + BadgeHeight() / 2);
+		const auto width = badgeWidth(font, BadgeHeight());
 		const auto badge = QRect(
-			right - badgeWidth,
+			right - width,
 			top + (RowHeight() - BadgeHeight()) / 2,
-			badgeWidth,
+			width,
 			BadgeHeight());
-		const auto quiet = line.muted && !line.mention;
-		p.setPen(Qt::NoPen);
-		p.setBrush(active
-			? (quiet ? st::dialogsUnreadBgMutedActive : st::dialogsUnreadBgActive)
-			: (quiet ? st::dialogsUnreadBgMuted : st::dialogsUnreadBg));
-		p.drawRoundedRect(badge, BadgeHeight() / 2., BadgeHeight() / 2.);
-		p.setFont(font);
-		p.setPen(active ? st::dialogsUnreadFgActive : st::dialogsUnreadFg);
-		p.drawText(badge, Qt::AlignCenter, label);
+		paintBadge(
+			badge,
+			font,
+			(active
+				? (quiet ? st::dialogsUnreadBgMutedActive : st::dialogsUnreadBgActive)
+				: (quiet ? st::dialogsUnreadBgMuted : st::dialogsUnreadBg)),
+			active ? st::dialogsUnreadFgActive : st::dialogsUnreadFg);
 		return badge.left() - 6;
 	};
 
@@ -1239,15 +1254,46 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			toggleFg->c);
 	}
 
-	const auto right = drawBadge(width()
+	const auto nameFont = line.unread > 0
+		? Zoomed(st::semiboldFont)
+		: Zoomed(st::dialogsTextFont);
+	const auto edge = width()
 		- Scaled(kPadding)
-		- (line.expandable ? Scaled(kToggleWidth) + 4 : 0));
-
-	p.setPen(nameFg);
-	drawName(
-		line.unread > 0 ? Zoomed(st::semiboldFont) : Zoomed(st::dialogsTextFont),
-		nameLeft,
-		right);
+		- (line.expandable ? Scaled(kToggleWidth) + 4 : 0);
+	if (line.kind == Kind::Topic && !label.isEmpty()) {
+		// A topic's count is a small red dot raised right after its name.
+		const auto base = Zoomed(st::dialogsUnreadFont);
+		const auto font = style::font(
+			base->size() - Scaled(2),
+			base->flags(),
+			base->family());
+		const auto height = BadgeHeight() - Scaled(5);
+		const auto dot = badgeWidth(font, height);
+		const auto gap = Scaled(3);
+		const auto nameRight = edge - dot - gap;
+		const auto used = std::min(
+			nameFont->width(line.text),
+			std::max(nameRight - nameLeft, 0));
+		p.setPen(nameFg);
+		drawName(nameFont, nameLeft, nameRight);
+		paintBadge(
+			QRect(
+				std::min(nameLeft + used + gap, edge - dot),
+				top + (RowHeight() - height) / 2 - Scaled(4),
+				dot,
+				height),
+			font,
+			(!quiet
+				? st::attentionButtonFg
+				: active
+				? st::dialogsUnreadBgMutedActive
+				: st::dialogsUnreadBgMuted),
+			(quiet && active) ? st::dialogsUnreadFgActive : st::dialogsUnreadFg);
+	} else {
+		const auto right = drawBadge(edge);
+		p.setPen(nameFg);
+		drawName(nameFont, nameLeft, right);
+	}
 
 	if (_dragging
 		&& _dropTopic
