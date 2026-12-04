@@ -12,12 +12,14 @@
 #include "data/data_forum_topic.h"
 #include "history/history.h"
 #include "data/data_peer.h"
+#include "data/data_thread.h"
 #include "data/data_session.h"
 #include "dialogs/dialogs_entry.h"
 #include "dialogs/dialogs_indexed_list.h"
 #include "dialogs/dialogs_main_list.h"
 #include "dialogs/dialogs_row.h"
 #include "dialogs/dialogs_key.h"
+#include "dialogs/ui/dialogs_layout.h"
 #include "main/main_session.h"
 #include "lang/lang_keys.h"
 #include "main/main_session_settings.h"
@@ -161,7 +163,7 @@ TreeWidget::TreeWidget(
 TreeWidget::~TreeWidget() = default;
 
 TreeWidget::LineId TreeWidget::IdOf(const Line &line) {
-	return { line.filterId, line.key, line.thread };
+	return { line.filterId, line.key, line.thread.get() };
 }
 
 float64 TreeWidget::hoverValue(const LineId &id) const {
@@ -386,7 +388,7 @@ void TreeWidget::rebuild() {
 			.filterId = filterId,
 			.unread = badges.unreadCounter,
 			.mention = badges.mention,
-			.thread = history,
+			.thread = base::make_weak(history),
 		};
 		if (peer->isForum()) {
 			line.key = ExpandKey(peer->id);
@@ -411,7 +413,7 @@ void TreeWidget::rebuild() {
 					.filterId = filterId,
 					.unread = topic->chatListBadgesState().unreadCounter,
 					.mention = topic->chatListBadgesState().mention,
-					.thread = topic,
+					.thread = base::make_weak(topic),
 				});
 			}
 		}
@@ -558,8 +560,8 @@ void TreeWidget::openLine(int index) {
 	const auto &line = _lines[index];
 	if (line.kind == Kind::Section || line.expandable) {
 		toggleCollapsed(line.key);
-	} else if (line.thread) {
-		_controller->showThread(not_null(line.thread));
+	} else if (const auto thread = line.thread.get()) {
+		_controller->showThread(not_null(thread));
 	}
 }
 
@@ -608,7 +610,7 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 	Window::FillDialogsEntryMenu(
 		_controller,
 		Dialogs::EntryState{
-			.key = Dialogs::Key(not_null(_lines[index].thread)),
+			.key = Dialogs::Key(not_null(_lines[index].thread.get())),
 			.section = Dialogs::EntryState::Section::ContextMenu,
 			.filterId = _filterId,
 		},
@@ -679,7 +681,7 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 		openIconMenu(line.iconKey);
 	} else if (line.expandable && x >= width() - Scaled(kPadding) - Scaled(kToggleWidth) - 4) {
 		toggleCollapsed(line.key);
-	} else if (line.kind == Kind::Chat && line.thread->asHistory()) {
+	} else if (line.kind == Kind::Chat && line.thread && line.thread->asHistory()) {
 		// Opens on release, so the same press can start a drag to a folder.
 		_dragHistory = line.thread->asHistory();
 		_dragFrom = line.filterId;
@@ -839,15 +841,34 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		top + (RowHeight() - size) / 2,
 		size,
 		size);
-	const auto history = (line.kind == Kind::Chat)
-		? line.thread->asHistory()
+	const auto thread = line.thread.get();
+	const auto history = (thread && line.kind == Kind::Chat)
+		? thread->asHistory()
 		: nullptr;
+	const auto topic = thread ? thread->asTopic() : nullptr;
 	if (!icon.isEmpty()) {
 		p.setFont(Zoomed(st::dialogsTextFont));
 		p.setPen(nameFg);
 		p.drawText(avatar, Qt::AlignCenter, icon);
+	} else if (topic) {
+		// Telegram draws the topic's own picture, centered as in a narrow row.
+		p.save();
+		p.translate(
+			avatar.x(),
+			avatar.y() + (size - st::defaultDialogRow.height) / 2);
+		topic->paintUserpic(p, _topicView, {
+			.st = &st::defaultDialogRow,
+			.currentBg = st::dialogsBg->b,
+			.now = crl::now(),
+			.width = size,
+			.active = active,
+			.selected = selected,
+			.paused = true,
+			.narrow = true,
+		});
+		p.restore();
 	} else if (!history) {
-		// Topics have no picture of their own here.
+		// The thread is gone, the next rebuild drops the row.
 	} else if (history->peer->isSelf()) {
 		Ui::EmptyUserpic::PaintSavedMessages(
 			p,

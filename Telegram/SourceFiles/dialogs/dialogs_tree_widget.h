@@ -2,6 +2,7 @@
 #pragma once
 
 #include "base/unique_qptr.h"
+#include "base/weak_ptr.h"
 #include "data/data_peer_id.h"
 #include "dialogs/dialogs_common.h"
 #include "ui/effects/animations.h"
@@ -78,7 +79,7 @@ private:
 		bool expanded = false;
 		int unread = 0;
 		bool mention = false;
-		Data::Thread *thread = nullptr;
+		base::weak_ptr<Data::Thread> thread; // Topics can be deleted.
 	};
 	// Identifies a row across rebuilds: folder, collapse key, thread.
 	using LineId = std::tuple<FilterId, QString, const void*>;
@@ -120,6 +121,7 @@ private:
 	Ui::Animations::Simple _slide;
 	QString _slideKey; // Collapse key that was toggled.
 	std::map<PeerId, Ui::PeerUserpicView> _userpics;
+	Ui::PeerUserpicView _topicView; // Required by the call, stays empty.
 	std::set<PeerId> _watchedForums;
 	int _selected = -1;
 	std::vector<PeerId> _ownBots;
