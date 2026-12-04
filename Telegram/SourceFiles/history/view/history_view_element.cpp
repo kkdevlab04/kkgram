@@ -547,6 +547,13 @@ void ApplyTextZoom(int zoom) {
 			Original->flags(),
 			Original->family())
 		: Original;
+
+	// Sender photos beside the messages follow the same step.
+	static const auto OriginalPhoto = st::msgPhotoSize;
+	static const auto OriginalSkip = st::msgPhotoSkip;
+	const auto grow = style::ConvertScale(2 * zoom);
+	const_cast<int&>(st::msgPhotoSize) = OriginalPhoto + grow;
+	const_cast<int&>(st::msgPhotoSkip) = OriginalSkip + grow;
 }
 
 [[nodiscard]] rpl::variable<int> &TextZoomState() {

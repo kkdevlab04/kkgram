@@ -96,6 +96,11 @@ constexpr auto kAutoScrollInterval = crl::time(30);
 	return RowHeight() - Scaled(8);
 }
 
+// How far the text size step stretches pictures of a fixed pixel size.
+[[nodiscard]] float64 IconScale() {
+	return AvatarSize() / float64(Scaled(kRowHeight - 8));
+}
+
 [[nodiscard]] int AvatarLeft(int nameLeft) {
 	return nameLeft - Scaled(6) - AvatarSize();
 }
@@ -112,7 +117,7 @@ void PaintChevron(
 		QPointF center,
 		float64 open,
 		const QColor &color) {
-	const auto size = float64(Scaled(4));
+	const auto size = Scaled(4) * IconScale();
 	const auto points = std::array{
 		QPointF(-size, -size / 2.),
 		QPointF(0., size / 2.),
@@ -1266,16 +1271,19 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		p.setPen(nameFg);
 		p.drawText(avatar, Qt::AlignCenter, icon);
 	} else if (topic) {
-		// Telegram draws the topic's own picture, centered as in a narrow row.
+		// Telegram draws the topic's own picture, centered as in a narrow row,
+		// at one fixed size, so the painter stretches it with the text.
+		const auto base = Scaled(kRowHeight - 8);
 		p.save();
-		p.translate(
-			avatar.x(),
-			avatar.y() + (size - st::defaultDialogRow.height) / 2);
+		p.setRenderHint(QPainter::SmoothPixmapTransform);
+		p.translate(QRectF(avatar).center());
+		p.scale(IconScale(), IconScale());
+		p.translate(-base / 2., -st::defaultDialogRow.height / 2.);
 		topic->paintUserpic(p, _topicView, {
 			.st = &st::defaultDialogRow,
 			.currentBg = st::dialogsBg->b,
 			.now = crl::now(),
-			.width = size,
+			.width = base,
 			.active = active,
 			.selected = selected,
 			.paused = true,

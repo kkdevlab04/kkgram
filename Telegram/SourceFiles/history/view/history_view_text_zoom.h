@@ -1,4 +1,5 @@
-// Ctrl +/- size step of the message body text and the left tree, applied live.
+// Ctrl +/- size step of the message body text, sender photos and the left
+// tree with its pictures, applied live.
 #pragma once
 
 #include <rpl/producer.h>
