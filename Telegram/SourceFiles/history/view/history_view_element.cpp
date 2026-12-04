@@ -538,13 +538,15 @@ namespace {
 struct Spacing {
 	int line = 0;
 	int row = 0;
+	int letter = 0;
 };
 
 [[nodiscard]] QString SpacingPath() {
 	return cWorkingDir() + u"tdata/kk_spacing"_q;
 }
 
-// Two numbers separated by a space, zeros until changed in settings.
+// Numbers separated by spaces, zeros until changed in settings.
+// Read before the styles start, so it must not touch them.
 [[nodiscard]] Spacing &CurrentSpacing() {
 	static auto result = [] {
 		auto file = QFile(SpacingPath());
@@ -560,6 +562,10 @@ struct Spacing {
 				parts.value(1).toInt(),
 				kRowSpacingMin,
 				kRowSpacingMax),
+			.letter = std::clamp(
+				parts.value(2).toInt(),
+				kLetterSpacingMin,
+				kLetterSpacingMax),
 		};
 	}();
 	return result;
@@ -571,7 +577,9 @@ void SaveSpacing() {
 	if (file.open(QIODevice::WriteOnly)) {
 		file.write(QByteArray::number(spacing.line)
 			+ ' '
-			+ QByteArray::number(spacing.row));
+			+ QByteArray::number(spacing.row)
+			+ ' '
+			+ QByteArray::number(spacing.letter));
 	}
 }
 
@@ -673,6 +681,18 @@ void SetRowSpacing(int value) {
 	CurrentSpacing().row = value;
 	SaveSpacing();
 	TypographyStream().fire({});
+}
+
+int LetterSpacing() {
+	return CurrentSpacing().letter;
+}
+
+void SetLetterSpacing(int value) {
+	CurrentSpacing().letter = std::clamp(
+		value,
+		kLetterSpacingMin,
+		kLetterSpacingMax);
+	SaveSpacing();
 }
 
 rpl::producer<> TypographyChanges() {

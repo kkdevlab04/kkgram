@@ -12,6 +12,8 @@ inline constexpr auto kLineSpacingMin = -3;
 inline constexpr auto kLineSpacingMax = 12;
 inline constexpr auto kRowSpacingMin = -6;
 inline constexpr auto kRowSpacingMax = 12;
+inline constexpr auto kLetterSpacingMin = -4; // Quarters of a pixel.
+inline constexpr auto kLetterSpacingMax = 8;
 
 // Implemented in history_view_element.cpp, which knows every message view.
 [[nodiscard]] int TextZoom();
@@ -23,7 +25,11 @@ void SetLineSpacing(int value);
 [[nodiscard]] int RowSpacing();
 void SetRowSpacing(int value);
 
-// Fires after the text size or a spacing changed.
+// Quarter pixels between letters, fonts read it once at the next start.
+[[nodiscard]] int LetterSpacing();
+void SetLetterSpacing(int value);
+
+// Fires after the text size or a live spacing changed.
 [[nodiscard]] rpl::producer<> TypographyChanges();
 
 } // namespace HistoryView

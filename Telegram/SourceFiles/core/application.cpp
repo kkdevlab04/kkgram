@@ -322,6 +322,7 @@ void Application::run() {
 	startLocalStorage();
 
 	style::SetCustomFont(settings().customFontFamily());
+	style::SetLetterSpacing(HistoryView::LetterSpacing() / 4.);
 	style::internal::StartFonts();
 
 	if (!Test::ApplyStartupOverrides()) {
