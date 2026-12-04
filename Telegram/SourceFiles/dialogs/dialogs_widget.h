@@ -221,6 +221,7 @@ private:
 	void setupFolderTree(not_null<Window::SessionController*> controller);
 	void setupMoreChatsBar();
 	void switchToChatsFilter(FilterId id);
+	[[nodiscard]] Ui::ElasticScroll *shownListScroll() const;
 	[[nodiscard]] QPixmap grabForChatsFilterSlide();
 	void startChatsFilterSlide(
 		QPixmap wasCache,

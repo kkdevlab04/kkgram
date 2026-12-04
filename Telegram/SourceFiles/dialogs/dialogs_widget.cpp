@@ -2620,6 +2620,9 @@ void Widget::switchToChatsFilter(FilterId id) {
 	if (_inner->filterId() == was) {
 		return;
 	}
+	if (_tree) {
+		_tree->setFilter(id); // The new picture needs the new folder.
+	}
 	startChatsFilterSlide(
 		std::move(wasCache),
 		grabForChatsFilterSlide(),
@@ -2627,15 +2630,20 @@ void Widget::switchToChatsFilter(FilterId id) {
 		duration);
 }
 
+// The tree covers the chat list, so a folder slide must show what is seen.
+Ui::ElasticScroll *Widget::shownListScroll() const {
+	return (_treeScroll && !_treeScroll->isHidden())
+		? _treeScroll.get()
+		: _scroll.data();
+}
+
 QPixmap Widget::grabForChatsFilterSlide() {
 	const auto hidden = _scrollToTop->isHidden();
 	if (!hidden) {
 		_scrollToTop->hide();
 	}
-	auto result = Ui::GrabOpaque(
-		_scroll.data(),
-		_scroll->rect(),
-		st::dialogsBg->c);
+	const auto list = shownListScroll();
+	auto result = Ui::GrabOpaque(list, list->rect(), st::dialogsBg->c);
 	if (!hidden) {
 		_scrollToTop->show();
 	}
@@ -2651,7 +2659,7 @@ void Widget::startChatsFilterSlide(
 	const auto canvas = _chatsFilterSlideCanvas.get();
 	canvas->setAttribute(Qt::WA_TransparentForMouseEvents);
 	canvas->setAttribute(Qt::WA_OpaquePaintEvent);
-	canvas->setGeometry(_scroll->geometry());
+	canvas->setGeometry(shownListScroll()->geometry());
 	const auto animation
 		= canvas->lifetime().make_state<Window::SlideAnimation>();
 	animation->setDirection(slideLeft
