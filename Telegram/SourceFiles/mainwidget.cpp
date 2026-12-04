@@ -2908,9 +2908,8 @@ void MainWidget::ensureFirstColumnResizeAreaCreated() {
 	}
 	auto moveLeftCallback = [=](int globalLeft) {
 		const auto newWidth = globalLeft - mapToGlobal(QPoint(0, 0)).x();
-		const auto newRatio = (newWidth < st::columnMinimalWidthLeft / 2)
-			? 0.
-			: float64(newWidth) / width();
+		const auto newRatio = float64(
+			std::max(newWidth, st::columnMinimalWidthLeft)) / width();
 		const auto nochat = !_controller->mainSectionShown();
 		_controller->columns().updateDialogsWidthRatio(newRatio, nochat);
 	};
@@ -3225,6 +3224,14 @@ void MainWidget::updateWindowAdaptiveLayout() {
 		//		dialogsWidthRatio = float64(layout.dialogsWidth) / layout.bodyWidth;
 		//	}
 		//}
+	}
+
+	// The left tree has no icon-only form, so a saved collapsed width expands.
+	if (_dialogs
+		&& layout.windowLayout != Window::Adaptive::WindowLayout::OneColumn
+		&& !(dialogsWidthRatio > 0)) {
+		dialogsWidthRatio = float64(st::columnMinimalWidthLeft)
+			/ layout.bodyWidth;
 	}
 
 	_controller->columns().updateDialogsWidthRatio(dialogsWidthRatio, nochat);
