@@ -280,19 +280,24 @@ bool TreeWidget::isCollapsed(const QString &key) const {
 }
 
 void TreeWidget::toggleCollapsed(QString key) {
-	auto from = std::map<LineId, int>();
-	for (auto i = 0; i != int(_lines.size()); ++i) {
-		from.emplace(IdOf(_lines[i]), i * RowHeight());
-	}
 	if (_collapsed.contains(key)) {
 		_collapsed.removeAll(key);
 	} else {
 		_collapsed.push_back(key);
 	}
 	saveState();
+	rebuildSliding(key);
+}
+
+// Rows glide from their old place; "toggled" also turns that row's chevron.
+void TreeWidget::rebuildSliding(const QString &toggled) {
+	auto from = std::map<LineId, int>();
+	for (auto i = 0; i != int(_lines.size()); ++i) {
+		from.emplace(IdOf(_lines[i]), i * RowHeight());
+	}
 	rebuild();
 	_slideFrom = std::move(from);
-	_slideKey = key;
+	_slideKey = toggled;
 	_slide.start(
 		[=] { update(); },
 		0.,
@@ -341,6 +346,16 @@ void TreeWidget::openIconMenu(const QString &key) {
 	_menu->popup(QCursor::pos());
 }
 
+void TreeWidget::loadTopics(not_null<PeerData*> peer) {
+	const auto forum = peer->forum();
+	if (_watchedForums.emplace(peer->id).second) {
+		forum->chatsListChanges() | rpl::on_next([=] {
+			crl::on_main(this, [=] { rebuildSliding(QString()); });
+		}, lifetime());
+	}
+	forum->requestTopics(); // Does nothing once loaded or while loading.
+}
+
 void TreeWidget::rebuild() {
 	auto &data = _controller->session().data();
 	auto &filters = data.chatsFilters();
@@ -383,6 +398,7 @@ void TreeWidget::rebuild() {
 
 		// Forum topics: shown under the chat only when it is expanded.
 		if (line.expandable && line.expanded) {
+			loadTopics(peer);
 			for (const auto topicRow : peer->forum()->topicsList()->indexed()->all()) {
 				const auto topic = topicRow->key().topic();
 				if (!topic) {
@@ -540,7 +556,7 @@ void TreeWidget::openLine(int index) {
 		return;
 	}
 	const auto &line = _lines[index];
-	if (line.kind == Kind::Section) {
+	if (line.kind == Kind::Section || line.expandable) {
 		toggleCollapsed(line.key);
 	} else if (line.thread) {
 		_controller->showThread(not_null(line.thread));
@@ -686,7 +702,10 @@ void TreeWidget::mouseReleaseEvent(QMouseEvent *e) {
 		return;
 	}
 	unsetCursor();
-	if (!dragged) {
+	if (!dragged && history->peer->isForum()) {
+		// A forum unfolds in place; its topics are what gets opened.
+		toggleCollapsed(ExpandKey(history->peer->id));
+	} else if (!dragged) {
 		_controller->showThread(history);
 	} else if (to) {
 		moveToFolder(history, _dragFrom, to);

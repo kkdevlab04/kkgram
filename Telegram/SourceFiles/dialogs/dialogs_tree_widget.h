@@ -13,6 +13,7 @@
 #include <QtCore/QStringList>
 #include <map>
 #include <memory>
+#include <set>
 #include <tuple>
 #include <vector>
 
@@ -93,6 +94,8 @@ private:
 	[[nodiscard]] int lineIndexAt(QPoint position) const;
 	[[nodiscard]] bool isCollapsed(const QString &key) const;
 	void toggleCollapsed(QString key);
+	void rebuildSliding(const QString &toggled);
+	void loadTopics(not_null<PeerData*> peer);
 	void moveSelection(int delta);
 	void openLine(int index);
 	void saveState();
@@ -117,6 +120,7 @@ private:
 	Ui::Animations::Simple _slide;
 	QString _slideKey; // Collapse key that was toggled.
 	std::map<PeerId, Ui::PeerUserpicView> _userpics;
+	std::set<PeerId> _watchedForums;
 	int _selected = -1;
 	std::vector<PeerId> _ownBots;
 	History *_dragHistory = nullptr; // Pressed chat row, may become a drag.
