@@ -6,6 +6,7 @@
 #include "dialogs/dialogs_common.h"
 #include "ui/effects/animations.h"
 #include "ui/rp_widget.h"
+#include "ui/userpic_view.h"
 
 #include <QtCore/QString>
 #include <QtGui/QImage>
@@ -115,6 +116,7 @@ private:
 	std::map<LineId, int> _slideFrom; // Row tops before the last toggle.
 	Ui::Animations::Simple _slide;
 	QString _slideKey; // Collapse key that was toggled.
+	std::map<PeerId, Ui::PeerUserpicView> _userpics;
 	int _selected = -1;
 	std::vector<PeerId> _ownBots;
 	History *_dragHistory = nullptr; // Pressed chat row, may become a drag.

@@ -4,6 +4,7 @@
 #include "apiwrap.h"
 #include "boxes/choose_filter_box.h"
 #include "boxes/premium_limits_box.h"
+#include "data/data_changes.h"
 #include "data/data_chat_filters.h"
 #include "data/data_user.h"
 #include "history/view/history_view_text_zoom.h"
@@ -22,6 +23,7 @@
 #include "main/main_session_settings.h"
 #include "ui/effects/animation_value.h"
 #include "ui/effects/ripple_animation.h"
+#include "ui/empty_userpic.h"
 #include "ui/layers/generic_box.h"
 #include "ui/painter.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
@@ -75,6 +77,15 @@ constexpr auto kSlideDuration = crl::time(220);
 			font->flags(),
 			font->family())
 		: font;
+}
+
+// Profile photo of a chat row, or the emoji picked instead of it.
+[[nodiscard]] int AvatarSize() {
+	return RowHeight() - Scaled(8);
+}
+
+[[nodiscard]] int AvatarLeft(int nameLeft) {
+	return nameLeft - Scaled(6) - AvatarSize();
 }
 
 // Rounded background of a row, inset from the column edges.
@@ -137,6 +148,14 @@ TreeWidget::TreeWidget(
 	}, lifetime());
 	rebuild();
 	requestOwnBots();
+	// Photos arrive after the row was first painted, and may change later.
+	rpl::merge(
+		_controller->session().downloaderTaskFinished(),
+		_controller->session().changes().peerUpdates(
+			Data::PeerUpdate::Flag::Photo) | rpl::to_empty
+	) | rpl::on_next([=] {
+		update();
+	}, lifetime());
 }
 
 TreeWidget::~TreeWidget() = default;
@@ -346,7 +365,9 @@ void TreeWidget::rebuild() {
 		auto line = Line{
 			.kind = Kind::Chat,
 			.depth = 1,
-			.text = peer->name(),
+			.text = (peer->isSelf()
+				? tr::lng_saved_messages(tr::now)
+				: peer->name()),
 			.filterId = filterId,
 			.unread = badges.unreadCounter,
 			.mention = badges.mention,
@@ -638,7 +659,7 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 		} else {
 			toggleCollapsed(line.key);
 		}
-	} else if (line.kind == Kind::Chat && x >= nameLeft - Scaled(kIconWidth) && x < nameLeft) {
+	} else if (line.kind == Kind::Chat && x >= AvatarLeft(nameLeft) && x < nameLeft) {
 		openIconMenu(line.iconKey);
 	} else if (line.expandable && x >= width() - Scaled(kPadding) - Scaled(kToggleWidth) - 4) {
 		toggleCollapsed(line.key);
@@ -793,13 +814,43 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 	const auto nameLeft = Scaled(kPadding) + Scaled(kIconWidth) + (indentDepth(line) + 1) * Scaled(kIndent)
 		- (line.kind == Kind::Topic ? st::defaultForumTopicIcon.size + 2 : 0);
 	const auto icon = iconOf(line.iconKey);
+	const auto size = AvatarSize();
+	const auto avatar = QRect(
+		AvatarLeft(nameLeft),
+		top + (RowHeight() - size) / 2,
+		size,
+		size);
+	const auto history = (line.kind == Kind::Chat)
+		? line.thread->asHistory()
+		: nullptr;
 	if (!icon.isEmpty()) {
 		p.setFont(Zoomed(st::dialogsTextFont));
 		p.setPen(nameFg);
-		p.drawText(
-			QRect(nameLeft - Scaled(kIconWidth) - 2, top, Scaled(kIconWidth), RowHeight()),
-			Qt::AlignRight | Qt::AlignVCenter,
-			icon);
+		p.drawText(avatar, Qt::AlignCenter, icon);
+	} else if (!history) {
+		// Topics have no picture of their own here.
+	} else if (history->peer->isSelf()) {
+		Ui::EmptyUserpic::PaintSavedMessages(
+			p,
+			avatar.x(),
+			avatar.y(),
+			width(),
+			size);
+	} else if (history->peer->isRepliesChat()) {
+		Ui::EmptyUserpic::PaintRepliesMessages(
+			p,
+			avatar.x(),
+			avatar.y(),
+			width(),
+			size);
+	} else {
+		history->peer->paintUserpicLeft(
+			p,
+			_userpics[history->peer->id],
+			avatar.x(),
+			avatar.y(),
+			width(),
+			size);
 	}
 	if (line.expandable) {
 		PaintChevron(
