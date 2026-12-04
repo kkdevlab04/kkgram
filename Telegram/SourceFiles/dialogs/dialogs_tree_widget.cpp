@@ -251,6 +251,7 @@ void TreeWidget::moveToFolder(
 void TreeWidget::setFilter(FilterId filterId) {
 	if (_filterId != filterId) {
 		_filterId = filterId;
+		_slide.stop();
 		rebuild();
 	}
 }
@@ -443,18 +444,21 @@ void TreeWidget::rebuild() {
 			return tr::lng_filters_all(tr::now);
 		}();
 		const auto folderKey = SectionKey(filterId, "f");
-		const auto folderCollapsed = isCollapsed(folderKey);
-		_lines.push_back({
-			.kind = Kind::Section,
-			.depth = 0,
-			.text = folderTitle,
-			.key = folderKey,
-			.filterId = filterId,
-			.expandable = true,
-			.expanded = !folderCollapsed,
-		});
-		if (folderCollapsed) {
-			continue;
+		// A folder opened from its tab shows its chats right away, no header.
+		if (!_filterId) {
+			const auto folderCollapsed = isCollapsed(folderKey);
+			_lines.push_back({
+				.kind = Kind::Section,
+				.depth = 0,
+				.text = folderTitle,
+				.key = folderKey,
+				.filterId = filterId,
+				.expandable = true,
+				.expanded = !folderCollapsed,
+			});
+			if (folderCollapsed) {
+				continue;
+			}
 		}
 
 		// Chats of this folder, split into bot and non-bot groups.
@@ -578,6 +582,10 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 	_menu->popup(pos);
 }
 
+int TreeWidget::indentDepth(const Line &line) const {
+	return line.depth - (_filterId ? 1 : 0);
+}
+
 int TreeWidget::lineIndexAt(QPoint position) const {
 	const auto index = position.y() / RowHeight();
 	return (index >= 0 && index < int(_lines.size())) ? index : -1;
@@ -621,8 +629,8 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 	startRipple(index, e->pos());
 	const auto line = _lines[index];
 	const auto x = e->pos().x();
-	const auto left = Scaled(kPadding) + line.depth * Scaled(kIndent);
-	const auto nameLeft = Scaled(kPadding) + Scaled(kIconWidth) + (line.depth + 1) * Scaled(kIndent)
+	const auto left = Scaled(kPadding) + indentDepth(line) * Scaled(kIndent);
+	const auto nameLeft = Scaled(kPadding) + Scaled(kIconWidth) + (indentDepth(line) + 1) * Scaled(kIndent)
 			- (line.kind == Kind::Topic ? st::defaultForumTopicIcon.size + 2 : 0);
 	if (line.kind == Kind::Section) {
 		if (line.key.startsWith(u"f:"_q) && x < Scaled(kPadding) + Scaled(kIconWidth)) {
@@ -746,7 +754,7 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			Qt::AlignLeft | Qt::AlignVCenter,
 			font->elided(line.text, std::max(right - left, 0)));
 	};
-	const auto left = Scaled(kPadding) + line.depth * Scaled(kIndent);
+	const auto left = Scaled(kPadding) + indentDepth(line) * Scaled(kIndent);
 
 	if (line.kind == Kind::Section) {
 		if (_dragging
@@ -782,7 +790,7 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 	}
 
 	// Names line up under the folder name, past the folder icon slot.
-	const auto nameLeft = Scaled(kPadding) + Scaled(kIconWidth) + (line.depth + 1) * Scaled(kIndent)
+	const auto nameLeft = Scaled(kPadding) + Scaled(kIconWidth) + (indentDepth(line) + 1) * Scaled(kIndent)
 		- (line.kind == Kind::Topic ? st::defaultForumTopicIcon.size + 2 : 0);
 	const auto icon = iconOf(line.iconKey);
 	if (!icon.isEmpty()) {

@@ -88,6 +88,7 @@ private:
 	void stopRipple();
 	void paintLine(Painter &p, int index, int top);
 
+	[[nodiscard]] int indentDepth(const Line &line) const;
 	[[nodiscard]] int lineIndexAt(QPoint position) const;
 	[[nodiscard]] bool isCollapsed(const QString &key) const;
 	void toggleCollapsed(QString key);
