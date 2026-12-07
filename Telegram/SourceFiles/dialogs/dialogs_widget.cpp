@@ -226,7 +226,13 @@ Widget::Widget(
 	Layout layout)
 : Window::AbstractSectionWidget(parent, controller, nullptr)
 , _api(&controller->session().mtp())
-, _chooseByDragTimer([=] { _inner->chooseRow(); })
+, _chooseByDragTimer([=] {
+	if (treeUnderDrag()) {
+		_tree->chooseByDrag();
+	} else {
+		_inner->chooseRow();
+	}
+})
 , _layout(layout)
 , _narrowWidth(st::defaultDialogRow.padding.left()
 	+ st::defaultDialogRow.photoSize
@@ -3864,6 +3870,19 @@ void Widget::searchFailed(
 	}
 }
 
+// The tree covers the flat list, so drops must target the rows seen.
+bool Widget::treeUnderDrag() const {
+	return _tree && !_treeScroll->isHidden() && !suggestionsCoverList();
+}
+
+Data::Thread *Widget::updateDragTarget(QPoint globalPosition) {
+	return suggestionsCoverList()
+		? _suggestions->updateFromParentDrag(globalPosition)
+		: treeUnderDrag()
+		? _tree->updateFromParentDrag(globalPosition)
+		: _inner->updateFromParentDrag(globalPosition);
+}
+
 void Widget::dragEnterEvent(QDragEnterEvent *e) {
 	using namespace Storage;
 
@@ -3894,9 +3913,7 @@ void Widget::dragMoveEvent(QDragMoveEvent *e) {
 			_chooseByDragTimer.callOnce(ChoosePeerByDragTimeout);
 		}
 		const auto global = mapToGlobal(e->pos());
-		const auto thread = suggestionsCoverList()
-			? _suggestions->updateFromParentDrag(global)
-			: _inner->updateFromParentDrag(global);
+		const auto thread = updateDragTarget(global);
 		if (_stories) {
 			_stories->dragLeft();
 		}
@@ -3910,6 +3927,9 @@ void Widget::dragMoveEvent(QDragMoveEvent *e) {
 			_suggestions->dragLeft();
 		}
 		_inner->dragLeft();
+		if (_tree) {
+			_tree->dragLeft();
+		}
 		const auto stories = updateStoriesDrag(e);
 		const auto addStory = updateAddStoryDrag(e);
 		if (!stories && !addStory) {
@@ -3975,6 +3995,9 @@ void Widget::dragLeaveEvent(QDragLeaveEvent *e) {
 		_suggestions->dragLeft();
 	}
 	_inner->dragLeft();
+	if (_tree) {
+		_tree->dragLeft();
+	}
 	if (_stories) {
 		_stories->dragLeft();
 	}
@@ -4011,9 +4034,10 @@ void Widget::dropEvent(QDropEvent *e) {
 			_stories->dragLeft();
 		}
 		const auto globalPosition = mapToGlobal(e->pos());
-		const auto thread = suggestionsCoverList()
-			? _suggestions->updateFromParentDrag(globalPosition)
-			: _inner->updateFromParentDrag(globalPosition);
+		const auto thread = updateDragTarget(globalPosition);
+		if (_tree) {
+			_tree->dragLeft();
+		}
 		if (thread) {
 			e->setDropAction(Qt::CopyAction);
 			e->accept();

@@ -1312,6 +1312,34 @@ rpl::producer<int> TreeWidget::scrollRequests() const {
 	return _scrollRequests.events();
 }
 
+Data::Thread *TreeWidget::updateFromParentDrag(QPoint globalPosition) {
+	const auto position = mapFromGlobal(globalPosition);
+	const auto index = visibleRegion().contains(position)
+		? lineIndexAt(position)
+		: -1;
+	const auto thread = (index >= 0) ? _lines[index].thread.get() : nullptr;
+	setHovered(thread ? index : -1);
+	return thread;
+}
+
+void TreeWidget::dragLeft() {
+	setHovered(-1);
+}
+
+void TreeWidget::chooseByDrag() {
+	const auto i = ranges::find(_lines, _hovered, &TreeWidget::IdOf);
+	if (i == end(_lines)) {
+		return;
+	} else if (i->expandable) {
+		// A forum unfolds, so the drag can go on to one of its topics.
+		if (!i->expanded) {
+			toggleCollapsed(i->key);
+		}
+	} else if (const auto thread = i->thread.get()) {
+		_controller->showThread(not_null(thread));
+	}
+}
+
 void TreeWidget::mousePressEvent(QMouseEvent *e) {
 	const auto index = lineIndexAt(e->pos());
 	if (index < 0 || e->button() != Qt::LeftButton) {

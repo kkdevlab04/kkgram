@@ -27,6 +27,7 @@ class Error;
 namespace Data {
 class Forum;
 class CommunityInfo;
+class Thread;
 enum class StorySourcesList : uchar;
 struct ReactionId;
 } // namespace Data
@@ -169,6 +170,8 @@ private:
 		not_null<QDropEvent*> e) const;
 	[[nodiscard]] bool updateAddStoryDrag(not_null<QDragMoveEvent*> e);
 	void addStoryDragLeft();
+	[[nodiscard]] Data::Thread *updateDragTarget(QPoint globalPosition);
+	[[nodiscard]] bool treeUnderDrag() const;
 	struct SearchProcessState {
 		base::flat_map<QString, MTPmessages_Messages> cache;
 		base::flat_map<mtpRequestId, QString> queries;

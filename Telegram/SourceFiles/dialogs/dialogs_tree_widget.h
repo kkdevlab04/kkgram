@@ -59,6 +59,11 @@ public:
 	// Pixels to scroll by while a drag rests near the top or bottom edge.
 	[[nodiscard]] rpl::producer<int> scrollRequests() const;
 
+	// Files or messages dragged over the column from outside the tree.
+	[[nodiscard]] Data::Thread *updateFromParentDrag(QPoint globalPosition);
+	void dragLeft();
+	void chooseByDrag(); // The drag rested on a row.
+
 protected:
 	void paintEvent(QPaintEvent *e) override;
 	void mousePressEvent(QMouseEvent *e) override;
