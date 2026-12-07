@@ -66,6 +66,8 @@ constexpr auto kIconWidth = 22;
 constexpr auto kPillSkip = 6;
 constexpr auto kPillRadius = 7;
 constexpr auto kSectionGap = 10;
+constexpr auto kTabsSkip = 8;
+const auto kUnreadTabKey = u"t:unread"_q;
 constexpr auto kHoverDuration = crl::time(150);
 constexpr auto kSlideDuration = crl::time(220);
 constexpr auto kAutoScrollInterval = crl::time(30);
@@ -92,6 +94,50 @@ constexpr auto kAutoScrollInterval = crl::time(30);
 			font->flags(),
 			font->family())
 		: font;
+}
+
+[[nodiscard]] style::font BadgeFont() {
+	const auto font = Zoomed(st::dialogsUnreadFont);
+	return style::font(
+		font->size() - Scaled(2),
+		font->flags(),
+		font->family());
+}
+
+// Width of a badge with the gap before it, nothing without a label.
+[[nodiscard]] int BadgeSpace(const QString &label) {
+	return label.isEmpty()
+		? 0
+		: Scaled(3) + std::max(
+			BadgeHeight(),
+			BadgeFont()->width(label) + BadgeHeight() / 2);
+}
+
+// Draws the badge after x, centered in the given height, returns its end.
+int PaintBadge(
+		QPainter &p,
+		int x,
+		int top,
+		int height,
+		const QString &label,
+		const QColor &bg,
+		const QColor &fg) {
+	if (label.isEmpty()) {
+		return x;
+	}
+	const auto space = BadgeSpace(label);
+	const auto badge = QRect(
+		x + Scaled(3),
+		top + (height - BadgeHeight()) / 2,
+		space - Scaled(3),
+		BadgeHeight());
+	p.setPen(Qt::NoPen);
+	p.setBrush(bg);
+	p.drawRoundedRect(badge, BadgeHeight() / 2., BadgeHeight() / 2.);
+	p.setFont(BadgeFont());
+	p.setPen(fg);
+	p.drawText(badge, Qt::AlignCenter, label);
+	return x + space;
 }
 
 // Profile photo of a chat row, or the emoji picked instead of it.
@@ -160,8 +206,8 @@ const auto kIcons = QStringList{
 	u"📢"_q, u"💬"_q, u"🔔"_q, u"🗂"_q, u"✅"_q, u"🔒"_q,
 };
 
-[[nodiscard]] QString ExpandKey(PeerId peerId) {
-	return u"x:%1"_q.arg(peerId.value);
+[[nodiscard]] QString ExpandKey(FilterId filterId, PeerId peerId) {
+	return u"x:%1:%2"_q.arg(filterId).arg(peerId.value);
 }
 
 [[nodiscard]] QString OrderPrefix(PeerId peerId) {
@@ -242,9 +288,24 @@ TreeWidget::TreeWidget(
 	QWidget *parent,
 	not_null<Window::SessionController*> controller)
 : Ui::RpWidget(parent)
-, _controller(controller) {
+, _controller(controller)
+, _host(parent) {
 	setMouseTracking(true);
 	_collapsed = _controller->session().settings().treeCollapsed();
+	_tabs = Ui::CreateChild<Ui::RpWidget>(_host);
+	_tabs->setCursor(style::cur_pointer);
+	_tabs->hide();
+	_tabs->paintRequest() | rpl::on_next([=] {
+		paintTabs();
+	}, lifetime());
+	_tabs->events() | rpl::on_next([=](not_null<QEvent*> e) {
+		if (e->type() == QEvent::MouseButtonPress) {
+			const auto mouse = static_cast<QMouseEvent*>(e.get());
+			if (mouse->button() == Qt::LeftButton) {
+				setUnreadTab(mouse->pos().x() >= _tabs->width() / 2);
+			}
+		}
+	}, lifetime());
 	HistoryView::TypographyChanges(
 	) | rpl::on_next([=] {
 		rebuild();
@@ -384,6 +445,100 @@ void TreeWidget::setFilter(FilterId filterId) {
 
 bool TreeWidget::isCollapsed(const QString &key) const {
 	return _collapsed.contains(key);
+}
+
+void TreeWidget::AddCounts(Line &to, not_null<History*> history) {
+	const auto badges = history->chatListBadgesState();
+	auto unread = badges.unreadMuted ? 0 : badges.unreadCounter;
+	auto quiet = badges.unreadMuted ? badges.unreadCounter : 0;
+	if (const auto forum = history->peer->forum()) {
+		// Telegram's own number counts topics, ours adds up messages.
+		const auto state = forum->topicsList()->unreadState();
+		unread = std::max(state.messages - state.messagesMuted, 0);
+		quiet = state.messagesMuted;
+	}
+	to.unread += unread;
+	to.quiet += quiet;
+	to.mention = to.mention || badges.mention;
+}
+
+void TreeWidget::setUnreadTab(bool shown) {
+	if (shown == isCollapsed(kUnreadTabKey)) {
+		return;
+	} else if (shown) {
+		_collapsed.push_back(kUnreadTabKey);
+	} else {
+		_collapsed.removeAll(kUnreadTabKey);
+	}
+	saveState();
+	_slide.stop();
+	_glide.stop();
+	rebuild();
+	_scrollRequests.fire(-QWIDGETSIZE_MAX); // Each tab starts at its top.
+}
+
+void TreeWidget::paintTabs() {
+	auto p = Painter(_tabs);
+	auto hq = PainterHighQualityEnabler(p);
+	p.fillRect(_tabs->rect(), st::dialogsBg);
+	const auto track = _tabs->rect().marginsRemoved(
+		{ Scaled(kTabsSkip), Scaled(4), Scaled(kTabsSkip), Scaled(4) });
+	const auto radius = Scaled(kPillRadius);
+	p.setPen(Qt::NoPen);
+	p.setBrush(st::dialogsBgOver);
+	p.drawRoundedRect(track, radius, radius);
+
+	const auto font = Zoomed(st::semiboldFont);
+	const auto half = track.width() / 2;
+	for (const auto unread : { false, true }) {
+		const auto rect = QRect(
+			track.x() + (unread ? half : 0),
+			track.y(),
+			unread ? (track.width() - half) : half,
+			track.height());
+		const auto on = (unread == _unreadTab);
+		if (on) {
+			p.setPen(Qt::NoPen);
+			p.setBrush(st::dialogsBgActive);
+			p.drawRoundedRect(rect, radius, radius);
+		}
+		const auto text = unread ? u"안 읽음"_q : u"전체"_q;
+		const auto loud = !unread
+			? QString()
+			: _tabCounts.mention
+			? u"@"_q
+			: (_tabCounts.unread > 0)
+			? QString::number(_tabCounts.unread)
+			: QString();
+		const auto quiet = (unread && _tabCounts.quiet > 0)
+			? QString::number(_tabCounts.quiet)
+			: QString();
+		const auto full = font->width(text)
+			+ BadgeSpace(loud)
+			+ BadgeSpace(quiet);
+		auto x = rect.x() + std::max((rect.width() - full) / 2, 0);
+		const auto fg = on
+			? st::dialogsNameFgActive->c
+			: st::dialogsTextFg->c;
+		p.setFont(font);
+		p.setPen(fg);
+		p.drawText(
+			QRect(x, rect.y(), font->width(text), rect.height()),
+			Qt::AlignLeft | Qt::AlignVCenter,
+			text);
+		x += font->width(text);
+		auto faint = fg;
+		faint.setAlphaF(0.18);
+		x = PaintBadge(
+			p,
+			x,
+			rect.y(),
+			rect.height(),
+			loud,
+			st::attentionButtonFg->c,
+			st::dialogsUnreadFg->c);
+		PaintBadge(p, x, rect.y(), rect.height(), quiet, faint, fg);
+	}
 }
 
 bool TreeWidget::showsOnlyUnread(FilterId filterId) const {
@@ -557,13 +712,35 @@ void TreeWidget::rebuild() {
 	auto &data = _controller->session().data();
 	auto &filters = data.chatsFilters();
 
+	// The first folder of unread chats gets its own tab.
+	auto unreadFolder = FilterId(0);
+	for (const auto &filter : filters.list()) {
+		if (!unreadFolder && showsOnlyUnread(filter.id())) {
+			unreadFolder = filter.id();
+		}
+	}
+	const auto tabbed = !_filterId && unreadFolder;
+	_unreadTab = tabbed && isCollapsed(kUnreadTabKey);
+	_shownFilterId = _unreadTab ? unreadFolder : _filterId;
+	_tabsHeight = tabbed ? (RowHeight() + Scaled(10)) : 0;
+
 	// Each folder is one section; "all chats" shows every folder.
 	auto folders = std::vector<FilterId>();
-	if (_filterId) {
-		folders.push_back(_filterId);
+	if (_shownFilterId) {
+		folders.push_back(_shownFilterId);
 	} else {
 		for (const auto &filter : filters.list()) {
-			folders.push_back(filter.id());
+			if (!tabbed || filter.id() != unreadFolder) {
+				folders.push_back(filter.id());
+			}
+		}
+	}
+	_tabCounts = Line();
+	if (tabbed) {
+		for (const auto row : filters.chatsList(unreadFolder)->indexed()->all()) {
+			if (const auto history = row->key().entry()->asHistory()) {
+				AddCounts(_tabCounts, history);
+			}
 		}
 	}
 
@@ -573,15 +750,8 @@ void TreeWidget::rebuild() {
 			FilterId filterId,
 			std::vector<Line> &target) {
 		const auto peer = history->peer;
-		const auto badges = history->chatListBadgesState();
-		auto unread = badges.unreadMuted ? 0 : badges.unreadCounter;
-		auto quiet = badges.unreadMuted ? badges.unreadCounter : 0;
-		if (const auto forum = peer->forum()) {
-			// Telegram's own number counts topics, ours adds up messages.
-			const auto state = forum->topicsList()->unreadState();
-			unread = std::max(state.messages - state.messagesMuted, 0);
-			quiet = state.messagesMuted;
-		}
+		auto counts = Line();
+		AddCounts(counts, history);
 		auto line = Line{
 			.kind = Kind::Chat,
 			.depth = 1,
@@ -589,13 +759,13 @@ void TreeWidget::rebuild() {
 				? tr::lng_saved_messages(tr::now)
 				: peer->name()),
 			.filterId = filterId,
-			.unread = unread,
-			.quiet = quiet,
-			.mention = badges.mention,
+			.unread = counts.unread,
+			.quiet = counts.quiet,
+			.mention = counts.mention,
 			.thread = base::make_weak(history),
 		};
 		if (peer->isForum()) {
-			line.key = ExpandKey(peer->id);
+			line.key = ExpandKey(filterId, peer->id);
 			line.expandable = true;
 			line.expanded = isCollapsed(line.key);
 		}
@@ -720,8 +890,8 @@ void TreeWidget::rebuild() {
 		const auto folderKey = SectionKey(filterId, "f");
 		// A folder opened from its tab shows its chats right away, no header.
 		const auto header = int(_lines.size());
-		const auto folderCollapsed = !_filterId && isCollapsed(folderKey);
-		if (!_filterId) {
+		const auto folderCollapsed = !_shownFilterId && isCollapsed(folderKey);
+		if (!_shownFilterId) {
 			_lines.push_back({
 				.kind = Kind::Section,
 				.depth = 0,
@@ -765,7 +935,7 @@ void TreeWidget::rebuild() {
 		} else {
 			addGroup(filterId, "b", u"BOT"_q, bots);
 		}
-		if (!_filterId) {
+		if (!_shownFilterId) {
 			auto inside = chats;
 			inside.insert(end(inside), begin(own), end(own));
 			inside.insert(end(inside), begin(bots), end(bots));
@@ -775,9 +945,11 @@ void TreeWidget::rebuild() {
 			}
 		}
 	}
-	auto bottom = 0;
+	auto bottom = _tabsHeight;
 	for (auto &line : _lines) {
-		if (line.kind == Kind::Section && !line.depth && bottom) {
+		if (line.kind == Kind::Section
+			&& !line.depth
+			&& bottom > _tabsHeight) {
 			bottom += Scaled(kSectionGap);
 		}
 		line.top = bottom;
@@ -793,6 +965,10 @@ void TreeWidget::rebuild() {
 	// Fill the whole scroll viewport, so the empty space below rows is not black.
 	const auto viewport = parentWidget() ? parentWidget()->height() : 0;
 	resize(width(), std::max(bottom, viewport));
+	_tabs->setVisible(_tabsHeight > 0);
+	_tabs->setGeometry(0, 0, width(), _tabsHeight);
+	_tabs->raise();
+	_tabs->update();
 	update();
 }
 
@@ -853,6 +1029,13 @@ void TreeWidget::openLine(int index) {
 
 bool TreeWidget::processKey(QKeyEvent *e) {
 	switch (e->key()) {
+	case Qt::Key_Left:
+	case Qt::Key_Right:
+		if (!_tabsHeight) {
+			return false;
+		}
+		setUnreadTab(e->key() == Qt::Key_Right);
+		return true;
 	case Qt::Key_Down:
 		moveSelection(1);
 		return true;
@@ -874,7 +1057,12 @@ bool TreeWidget::processKey(QKeyEvent *e) {
 QRect TreeWidget::selectedRect() const {
 	return (_selected < 0)
 		? QRect()
-		: QRect(0, _lines[_selected].top, width(), RowHeight());
+		// Taller upwards, so scrolling to it does not leave it under the tabs.
+		: QRect(
+			0,
+			_lines[_selected].top - _tabsHeight,
+			width(),
+			RowHeight() + _tabsHeight);
 }
 
 void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
@@ -972,11 +1160,14 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 }
 
 int TreeWidget::indentDepth(const Line &line) const {
-	return line.depth - (_filterId ? 1 : 0);
+	return line.depth - (_shownFilterId ? 1 : 0);
 }
 
 int TreeWidget::lineIndexAt(QPoint position) const {
 	const auto y = position.y();
+	if (_tabsHeight && mapTo(_host, position).y() < _tabsHeight) {
+		return -1; // Nothing is dropped on a row hidden under the tabs.
+	}
 	auto i = std::upper_bound(begin(_lines), end(_lines), y, [](
 			int value,
 			const Line &line) {
@@ -1142,7 +1333,7 @@ void TreeWidget::mouseReleaseEvent(QMouseEvent *e) {
 		return;
 	} else if (!dragged && history->peer->isForum()) {
 		// A forum unfolds in place; its topics are what gets opened.
-		toggleCollapsed(ExpandKey(history->peer->id));
+		toggleCollapsed(ExpandKey(_dragFrom, history->peer->id));
 	} else if (!dragged) {
 		_controller->showThread(history);
 	} else if (to) {
@@ -1155,6 +1346,14 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 	auto p = Painter(this);
 	const auto clip = e->rect();
 	p.fillRect(clip, st::dialogsBg);
+	if (_unreadTab && _lines.empty()) {
+		p.setFont(Zoomed(st::dialogsTextFont));
+		p.setPen(st::dialogsTextFg);
+		p.drawText(
+			QRect(0, _tabsHeight, width(), 2 * RowHeight()),
+			Qt::AlignCenter,
+			u"안 읽은 대화가 없어요"_q);
+	}
 	if (_glide.animating() && _selected >= 0) {
 		// On its way the highlight is under every row, not part of one.
 		auto hq = PainterHighQualityEnabler(p);
@@ -1274,27 +1473,13 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 	const auto quietLabel = (line.quiet > 0)
 		? QString::number(line.quiet)
 		: QString();
-	const auto unreadFont = Zoomed(st::dialogsUnreadFont);
-	const auto badgeFont = style::font(
-		unreadFont->size() - Scaled(2),
-		unreadFont->flags(),
-		unreadFont->family());
-	const auto badgeGap = Scaled(3);
-	const auto badgeWidth = [&](const QString &label) {
-		return label.isEmpty()
-			? 0
-			: std::max(BadgeHeight(), badgeFont->width(label) + BadgeHeight() / 2);
-	};
-	const auto badgeSpace = [&](const QString &label) {
-		return label.isEmpty() ? 0 : (badgeGap + badgeWidth(label));
-	};
 	const auto drawName = [&](
 			const style::font &font,
 			int left,
 			int right,
 			float64 badges) {
 		const auto taken = (badges > 0.)
-			? (badgeSpace(loudLabel) + badgeSpace(quietLabel))
+			? (BadgeSpace(loudLabel) + BadgeSpace(quietLabel))
 			: 0;
 		const auto name = font->elided(
 			line.text,
@@ -1310,33 +1495,20 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		const auto was = p.opacity();
 		p.setOpacity(was * badges);
 		auto x = std::min(left + font->width(name), right - taken);
-		const auto paint = [&](
-				const QString &label,
-				const QColor &bg,
-				const QColor &fg) {
-			if (label.isEmpty()) {
-				return;
-			}
-			const auto badge = QRect(
-				x + badgeGap,
-				top + (RowHeight() - BadgeHeight()) / 2,
-				badgeWidth(label),
-				BadgeHeight());
-			p.setPen(Qt::NoPen);
-			p.setBrush(bg);
-			p.drawRoundedRect(badge, BadgeHeight() / 2., BadgeHeight() / 2.);
-			p.setFont(badgeFont);
-			p.setPen(fg);
-			p.drawText(badge, Qt::AlignCenter, label);
-			x += badgeSpace(label);
-		};
 		const auto faintFg = active
 			? st::dialogsNameFgActive->c
 			: st::dialogsTextFg->c;
 		auto faintBg = faintFg;
 		faintBg.setAlphaF(0.18);
-		paint(loudLabel, st::attentionButtonFg->c, st::dialogsUnreadFg->c);
-		paint(quietLabel, faintBg, faintFg);
+		x = PaintBadge(
+			p,
+			x,
+			top,
+			RowHeight(),
+			loudLabel,
+			st::attentionButtonFg->c,
+			st::dialogsUnreadFg->c);
+		PaintBadge(p, x, top, RowHeight(), quietLabel, faintBg, faintFg);
 		p.setOpacity(was);
 	};
 
@@ -1367,13 +1539,9 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			QPointF(chevron + Scaled(kToggleWidth) / 2., rect.center().y() + 1),
 			open,
 			toggleFg->c);
-		const auto titleFont = Zoomed(st::semiboldFont);
 		p.setPen(toggleFg);
 		drawName(
-			style::font(
-				titleFont->size() - Scaled(1),
-				titleFont->flags(),
-				titleFont->family()),
+			Zoomed(st::semiboldFont),
 			chevron + Scaled(kToggleWidth) + Scaled(4),
 			width() - Scaled(kPadding),
 			1. - open); // A closed section tells what waits inside.

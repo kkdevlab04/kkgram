@@ -93,6 +93,11 @@ private:
 	using LineId = std::tuple<FilterId, QString, const void*>;
 
 	[[nodiscard]] static LineId IdOf(const Line &line);
+	// Adds what waits unread in a chat, or in all topics of a forum.
+	static void AddCounts(Line &to, not_null<History*> history);
+	// "All" / "Unread" above the rows, for accounts with such a folder.
+	void setUnreadTab(bool shown);
+	void paintTabs();
 	[[nodiscard]] float64 hoverValue(const LineId &id) const;
 	void setHovered(int index);
 	void startRipple(int index, QPoint position);
@@ -135,7 +140,13 @@ private:
 		bool after);
 
 	const not_null<Window::SessionController*> _controller;
+	QWidget * const _host; // The scroll area, the tabs stay at its top.
+	Ui::RpWidget *_tabs = nullptr;
+	int _tabsHeight = 0; // Zero while there are no tabs.
+	bool _unreadTab = false;
+	Line _tabCounts;
 	FilterId _filterId = 0;
+	FilterId _shownFilterId = 0; // The one folder whose chats fill the list.
 	std::vector<Line> _lines;
 	QStringList _collapsed;
 	LineId _hovered;
