@@ -3539,6 +3539,10 @@ void SessionController::setActiveChatsFilter(
 	if (!isPrimary()) {
 		return;
 	}
+	// Without tabs there is no way back from a folder (Esc, Ctrl+1..8).
+	if (!Dialogs::FolderTabsShown()) {
+		id = FilterId(0);
+	}
 	const auto changed = (activeChatsFilterCurrent() != id);
 	if (changed) {
 		resetFakeUnreadWhileOpened();
