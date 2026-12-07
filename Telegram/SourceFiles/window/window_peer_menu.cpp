@@ -1936,6 +1936,7 @@ void Filler::addVideoChat() {
 }
 
 void Filler::fillContextMenuActions() {
+	AddCopyBotIdAction(_controller->uiShow(), _peer, _addAction);
 	const auto history = _request.key.history();
 	const auto channel = history ? history->peer->asChannel() : nullptr;
 	if (channel && !channel->amIn() && !history->inChatList()) {
@@ -1967,6 +1968,9 @@ void Filler::fillContextMenuActions() {
 }
 
 void Filler::fillSearchResultMenuActions() {
+	if (_peer) {
+		AddCopyBotIdAction(_controller->uiShow(), _peer, _addAction);
+	}
 	const auto history = _request.key.history();
 	const auto channel = history ? history->peer->asChannel() : nullptr;
 	if (!history
@@ -4487,6 +4491,20 @@ bool FillVideoChatMenu(
 	return has || manager;
 }
 
+void AddCopyBotIdAction(
+		std::shared_ptr<Ui::Show> show,
+		not_null<PeerData*> peer,
+		const PeerMenuCallback &addAction) {
+	if (!peer->isBot()) {
+		return;
+	}
+	const auto id = QString::number(peerToUser(peer->id).bare);
+	addAction(u"봇 ID 복사"_q, [=] {
+		QGuiApplication::clipboard()->setText(id);
+		show->showToast(u"ID를 복사했어요: "_q + id);
+	}, &st::menuIconCopy);
+}
+
 void FillSenderUserpicMenu(
 		not_null<SessionController*> controller,
 		not_null<PeerData*> peer,
@@ -4513,6 +4531,8 @@ void FillSenderUserpicMenu(
 	addAction(showHistoryText, [=] {
 		controller->showPeerHistory(peer, Window::SectionShow::Way::Forward);
 	}, channel ? &st::menuIconChannel : &st::menuIconChatBubble);
+
+	AddCopyBotIdAction(controller->uiShow(), peer, addAction);
 
 	const auto username = peer->username();
 	const auto mention = !username.isEmpty() || peer->isUser();

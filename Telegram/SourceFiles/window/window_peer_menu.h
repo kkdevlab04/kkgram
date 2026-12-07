@@ -79,6 +79,12 @@ bool FillVideoChatMenu(
 	Dialogs::EntryState request,
 	const PeerMenuCallback &addAction);
 
+// Adds nothing unless the peer is a bot.
+void AddCopyBotIdAction(
+	std::shared_ptr<Ui::Show> show,
+	not_null<PeerData*> peer,
+	const PeerMenuCallback &addAction);
+
 void FillSenderUserpicMenu(
 	not_null<SessionController*> controller,
 	not_null<PeerData*> peer,

@@ -10,6 +10,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "api/api_chat_participants.h"
 #include "api/api_peer_photo.h"
 #include "apiwrap.h"
+#include "chat_helpers/compose/compose_show.h"
 #include "data/data_changes.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
@@ -60,9 +61,13 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
 #include "ui/vertical_list.h"
+#include "ui/widgets/menu/menu_add_action_callback_factory.h"
+#include "ui/widgets/popup_menu.h"
+#include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
 
 #include "styles/style_info.h"
+#include "styles/style_menu_icons.h"
 
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
@@ -128,7 +133,7 @@ private:
 
 };
 
-// One bot of the room: a click copies its ID, to paste it elsewhere.
+// One bot of the room: a click (or the right click menu) copies its ID.
 class BotRow final : public Ui::AbstractButton {
 public:
 	BotRow(
@@ -136,6 +141,8 @@ public:
 		not_null<Window::SessionController*> window,
 		not_null<UserData*> bot)
 	: AbstractButton(parent)
+	, _window(window)
+	, _bot(bot)
 	, _name(bot->name()) {
 		const auto id = QString::number(peerToUser(bot->id).bare);
 		const auto username = bot->username();
@@ -168,12 +175,26 @@ protected:
 			st::normalFont->elided(_info, available));
 	}
 
+	void contextMenuEvent(QContextMenuEvent *e) override {
+		_menu = base::make_unique_q<Ui::PopupMenu>(
+			this,
+			st::popupMenuWithIcons);
+		Window::AddCopyBotIdAction(
+			_window->uiShow(),
+			_bot,
+			Ui::Menu::CreateAddActionCallback(_menu.get()));
+		_menu->popup(e->globalPos());
+	}
+
 private:
 	static constexpr auto kSkip = 5;
 	static constexpr auto kPadding = 16;
 
+	const not_null<Window::SessionController*> _window;
+	const not_null<UserData*> _bot;
 	const QString _name;
 	QString _info;
+	base::unique_qptr<Ui::PopupMenu> _menu;
 
 };
 
