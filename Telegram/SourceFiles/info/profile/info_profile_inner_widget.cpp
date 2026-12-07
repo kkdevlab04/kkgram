@@ -7,10 +7,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 */
 #include "info/profile/info_profile_inner_widget.h"
 
+#include "api/api_chat_participants.h"
 #include "api/api_peer_photo.h"
 #include "apiwrap.h"
 #include "data/data_changes.h"
 #include "data/data_channel.h"
+#include "data/data_chat.h"
 #include "data/notify/data_notify_settings.h"
 #include "data/data_file_origin.h"
 #include "data/data_forum_topic.h"
@@ -58,8 +60,12 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
 #include "ui/vertical_list.h"
+#include "window/window_session_controller.h"
 
 #include "styles/style_info.h"
+
+#include <QtGui/QClipboard>
+#include <QtGui/QGuiApplication>
 
 namespace Info {
 namespace Profile {
@@ -121,6 +127,116 @@ private:
 	const not_null<PeerData*> _peer;
 
 };
+
+// One bot of the room: a click copies its ID, to paste it elsewhere.
+class BotRow final : public Ui::AbstractButton {
+public:
+	BotRow(
+		QWidget *parent,
+		not_null<Window::SessionController*> window,
+		not_null<UserData*> bot)
+	: AbstractButton(parent)
+	, _name(bot->name()) {
+		const auto id = QString::number(peerToUser(bot->id).bare);
+		const auto username = bot->username();
+		_info = u"ID "_q + id
+			+ (username.isEmpty() ? QString() : (u"  @"_q + username));
+		setAccessibleName(_name + ' ' + _info);
+		resize(parent->width(), 2 * st::normalFont->height + 2 * kSkip);
+		setClickedCallback([=] {
+			QGuiApplication::clipboard()->setText(id);
+			window->showToast(u"ID를 복사했어요: "_q + id);
+		});
+	}
+
+protected:
+	void paintEvent(QPaintEvent *e) override {
+		auto p = Painter(this);
+		p.fillRect(e->rect(), isOver() ? st::windowBgOver : st::windowBg);
+		const auto available = width() - 2 * kPadding;
+		const auto line = st::normalFont->height;
+		p.setFont(st::normalFont);
+		p.setPen(st::windowFg);
+		p.drawText(
+			kPadding,
+			kSkip + st::normalFont->ascent,
+			st::normalFont->elided(_name, available));
+		p.setPen(st::windowSubTextFg);
+		p.drawText(
+			kPadding,
+			kSkip + line + st::normalFont->ascent,
+			st::normalFont->elided(_info, available));
+	}
+
+private:
+	static constexpr auto kSkip = 5;
+	static constexpr auto kPadding = 16;
+
+	const QString _name;
+	QString _info;
+
+};
+
+// The bots of a group (or a bot's own chat) with their IDs.
+[[nodiscard]] Ui::VerticalBlocks::Part MakeBotsPart(
+		not_null<QWidget*> parent,
+		not_null<Window::SessionController*> window,
+		not_null<PeerData*> peer) {
+	auto wrap = object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
+		parent,
+		object_ptr<Ui::VerticalLayout>(parent));
+	const auto raw = wrap.data();
+	const auto inner = raw->entity();
+	raw->toggle(false, anim::type::instant);
+
+	peer->session().changes().peerFlagsValue(
+		peer,
+		Data::PeerUpdate::Flag::Members | Data::PeerUpdate::Flag::FullInfo
+	) | rpl::on_next([=] {
+		auto bots = std::vector<not_null<UserData*>>();
+		if (const auto user = peer->asUser()) {
+			if (user->isBot()) {
+				bots.push_back(user);
+			}
+		} else if (const auto chat = peer->asChat()) {
+			for (const auto &member : chat->participants) {
+				if (member->isBot()) {
+					bots.push_back(member);
+				}
+			}
+		} else if (const auto group = peer->asMegagroup()) {
+			for (const auto &bot : group->mgInfo->bots) {
+				bots.push_back(bot);
+			}
+		}
+		ranges::sort(bots, ranges::less(), [](not_null<UserData*> bot) {
+			return bot->name();
+		});
+		while (inner->count()) {
+			delete inner->widgetAt(0);
+		}
+		if (!bots.empty()) {
+			Ui::AddSubsectionTitle(inner, rpl::single(peer->isUser()
+				? u"봇 ID (누르면 복사)"_q
+				: u"이 방의 봇 %1 (누르면 ID 복사)"_q.arg(bots.size())));
+			for (const auto &bot : bots) {
+				inner->add(object_ptr<BotRow>(inner, window, bot));
+			}
+		}
+		inner->resizeToWidth(inner->width());
+		raw->toggle(!bots.empty(), anim::type::instant);
+	}, raw->lifetime());
+
+	if (const auto group = peer->asMegagroup()) {
+		peer->session().api().chatParticipants().requestBots(group);
+	} else if (peer->isChat()) {
+		peer->session().api().requestFullPeer(peer);
+	}
+	return {
+		.widget = std::move(wrap),
+		.shown = raw->toggledValue(),
+	};
+}
 
 constexpr auto kMembersInlineMax = 5;
 
@@ -254,6 +370,18 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 	if (!_savedMessages && !_topic && !_sublist) {
 		blocks.addSeparator();
 		blocks.add(object_ptr<NotifyRow>(result.data(), _peer));
+	}
+
+	// Topics too: a forum's bots are what answers inside each of them.
+	if (!_savedMessages
+		&& !_sublist
+		&& !_peer->isMonoforum()
+		&& (_peer->isChat() || _peer->isMegagroup() || _peer->isBot())) {
+		blocks.addSeparator();
+		blocks.add(MakeBotsPart(
+			result.data(),
+			_controller->parentController(),
+			_peer));
 	}
 
 	const auto thirdColumn = (_controller->wrap() == Wrap::Side);
