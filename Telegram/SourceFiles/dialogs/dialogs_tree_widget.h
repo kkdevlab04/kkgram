@@ -87,6 +87,7 @@ private:
 		int quiet = 0; // From muted ones.
 		bool mention = false;
 		base::weak_ptr<Data::Thread> thread; // Topics can be deleted.
+		int top = 0; // Folders stand apart, so rows are not evenly spaced.
 	};
 	// Identifies a row across rebuilds: folder, collapse key, thread.
 	using LineId = std::tuple<FilterId, QString, const void*>;
@@ -101,10 +102,15 @@ private:
 	[[nodiscard]] int indentDepth(const Line &line) const;
 	[[nodiscard]] int lineIndexAt(QPoint position) const;
 	[[nodiscard]] bool isCollapsed(const QString &key) const;
+	// A folder that leaves out read chats, "Unread".
+	[[nodiscard]] bool showsOnlyUnread(FilterId filterId) const;
 	void toggleCollapsed(QString key);
 	void rebuildSliding(const QString &toggled);
 	void loadTopics(not_null<PeerData*> peer);
 	void moveSelection(int delta);
+	void setSelected(int index);
+	// Where the highlight is now, while it moves to the selected row.
+	[[nodiscard]] int glideTop() const;
 	void openLine(int index);
 	void saveState();
 	void requestOwnBots();
@@ -143,6 +149,9 @@ private:
 	Ui::PeerUserpicView _topicView; // Required by the call, stays empty.
 	std::set<PeerId> _watchedForums;
 	int _selected = -1;
+	LineId _selectedId; // Keeps the same row selected across rebuilds.
+	Ui::Animations::Simple _glide;
+	int _glideFrom = 0;
 	std::vector<PeerId> _ownBots;
 	History *_dragHistory = nullptr; // Pressed chat row, may become a drag.
 	FilterId _dragFrom = 0;

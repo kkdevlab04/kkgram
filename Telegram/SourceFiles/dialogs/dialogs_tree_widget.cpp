@@ -61,10 +61,11 @@ constexpr auto kRowHeight = 30;
 constexpr auto kIndent = 14;
 constexpr auto kPadding = 12;
 constexpr auto kToggleWidth = 14;
-constexpr auto kBadgeHeight = 13;
+constexpr auto kBadgeHeight = 15;
 constexpr auto kIconWidth = 22;
 constexpr auto kPillSkip = 6;
 constexpr auto kPillRadius = 7;
+constexpr auto kSectionGap = 10;
 constexpr auto kHoverDuration = crl::time(150);
 constexpr auto kSlideDuration = crl::time(220);
 constexpr auto kAutoScrollInterval = crl::time(30);
@@ -112,6 +113,20 @@ constexpr auto kAutoScrollInterval = crl::time(30);
 [[nodiscard]] QRect PillRect(int top, int width) {
 	return QRect(0, top, width, RowHeight()).marginsRemoved(
 		{ Scaled(kPillSkip), Scaled(1), Scaled(kPillSkip), Scaled(1) });
+}
+
+// The opened chat: filled pill with an accent bar on its left edge.
+void PaintSelection(QPainter &p, QRect pill) {
+	const auto radius = Scaled(kPillRadius);
+	const auto bar = Scaled(3);
+	p.setPen(Qt::NoPen);
+	p.setBrush(st::dialogsBgActive);
+	p.drawRoundedRect(pill, radius, radius);
+	p.setBrush(st::windowActiveTextFg);
+	p.drawRoundedRect(
+		QRect(pill.x(), pill.y() + Scaled(6), bar, pill.height() - Scaled(12)),
+		bar / 2.,
+		bar / 2.);
 }
 
 // Points right when closed (open == 0), down when open (open == 1).
@@ -288,7 +303,7 @@ void TreeWidget::setHovered(int index) {
 }
 
 void TreeWidget::startRipple(int index, QPoint position) {
-	const auto pill = PillRect(index * RowHeight(), width());
+	const auto pill = PillRect(_lines[index].top, width());
 	if (pill.isEmpty()) {
 		return;
 	}
@@ -371,6 +386,14 @@ bool TreeWidget::isCollapsed(const QString &key) const {
 	return _collapsed.contains(key);
 }
 
+bool TreeWidget::showsOnlyUnread(FilterId filterId) const {
+	const auto &list = _controller->session().data().chatsFilters().list();
+	const auto i = ranges::find(list, filterId, &Data::ChatFilter::id);
+	return filterId
+		&& (i != end(list))
+		&& (i->flags() & Data::ChatFilter::Flag::NoRead);
+}
+
 void TreeWidget::toggleCollapsed(QString key) {
 	if (_collapsed.contains(key)) {
 		_collapsed.removeAll(key);
@@ -384,8 +407,8 @@ void TreeWidget::toggleCollapsed(QString key) {
 // Rows glide from their old place; "toggled" also turns that row's chevron.
 void TreeWidget::rebuildSliding(const QString &toggled) {
 	auto from = std::map<LineId, int>();
-	for (auto i = 0; i != int(_lines.size()); ++i) {
-		from.emplace(IdOf(_lines[i]), i * RowHeight());
+	for (const auto &line : _lines) {
+		from.emplace(IdOf(line), line.top);
 	}
 	rebuild();
 	_slideFrom = std::move(from);
@@ -473,7 +496,10 @@ void TreeWidget::updateTopicDrop(QPoint position) {
 	_dropTopic = {};
 	const auto dragged = _dragTopic.get();
 	const auto index = lineIndexAt(position);
-	if (!dragged || index < 0 || !visibleRegion().contains(position)) {
+	if (!dragged
+		|| index < 0
+		|| !visibleRegion().contains(position)
+		|| showsOnlyUnread(_dragFrom)) { // Hidden topics would lose their place.
 		return;
 	}
 	// Only a sibling of the same forum can take the dropped topic.
@@ -485,7 +511,7 @@ void TreeWidget::updateTopicDrop(QPoint position) {
 		&& line.filterId == _dragFrom
 		&& topic->history() == dragged->asTopic()->history()) {
 		_dropTopic = line.thread;
-		_dropAfter = ((position.y() % RowHeight()) * 2 > RowHeight());
+		_dropAfter = ((position.y() - line.top) * 2 > RowHeight());
 	}
 }
 
@@ -592,9 +618,10 @@ void TreeWidget::rebuild() {
 					return ranges::find(order, topic->rootId()) - begin(order);
 				});
 			}
+			const auto onlyUnread = showsOnlyUnread(filterId);
 			for (const auto topic : topics) {
 				const auto state = topic->chatListBadgesState();
-				target.push_back({
+				auto row = Line{
 					.kind = Kind::Topic,
 					.depth = 4,
 					.text = topic->title(),
@@ -603,7 +630,15 @@ void TreeWidget::rebuild() {
 					.quiet = state.unreadMuted ? state.unreadCounter : 0,
 					.mention = state.mention,
 					.thread = base::make_weak(topic),
-				});
+				};
+				// The opened topic stays while being read.
+				if (!onlyUnread
+					|| state.unread
+					|| state.unreadCounter
+					|| state.mention
+					|| IdOf(row) == _selectedId) {
+					target.push_back(std::move(row));
+				}
 			}
 		}
 	};
@@ -740,12 +775,24 @@ void TreeWidget::rebuild() {
 			}
 		}
 	}
-	if (_selected >= int(_lines.size())) {
-		_selected = -1;
+	auto bottom = 0;
+	for (auto &line : _lines) {
+		if (line.kind == Kind::Section && !line.depth && bottom) {
+			bottom += Scaled(kSectionGap);
+		}
+		line.top = bottom;
+		bottom += RowHeight();
+	}
+	const auto selected = ranges::find(_lines, _selectedId, &TreeWidget::IdOf);
+	_selected = (selected != end(_lines))
+		? int(selected - begin(_lines))
+		: -1;
+	if (_selected < 0) {
+		_glide.stop();
 	}
 	// Fill the whole scroll viewport, so the empty space below rows is not black.
 	const auto viewport = parentWidget() ? parentWidget()->height() : 0;
-	resize(width(), std::max(int(_lines.size()) * RowHeight(), viewport));
+	resize(width(), std::max(bottom, viewport));
 	update();
 }
 
@@ -754,9 +801,41 @@ void TreeWidget::moveSelection(int delta) {
 		return;
 	}
 	const auto last = int(_lines.size()) - 1;
-	_selected = (_selected < 0)
+	setSelected((_selected < 0)
 		? (delta > 0 ? 0 : last)
-		: std::clamp(_selected + delta, 0, last);
+		: std::clamp(_selected + delta, 0, last));
+}
+
+int TreeWidget::glideTop() const {
+	return anim::interpolate(
+		_glideFrom,
+		_lines[_selected].top,
+		_glide.value(1.));
+}
+
+void TreeWidget::setSelected(int index) {
+	if (index == _selected) {
+		return;
+	}
+	// Section headers are never highlighted, nothing glides to or from them.
+	const auto highlighted = [&](int i) {
+		return (i >= 0) && (_lines[i].kind != Kind::Section);
+	};
+	const auto glides = highlighted(_selected) && highlighted(index);
+	if (glides) {
+		_glideFrom = _glide.animating() ? glideTop() : _lines[_selected].top;
+	}
+	_selected = index;
+	_selectedId = (index >= 0) ? IdOf(_lines[index]) : LineId();
+	_glide.stop();
+	if (glides) {
+		_glide.start(
+			[=] { update(); },
+			0.,
+			1.,
+			kSlideDuration,
+			anim::easeOutCubic);
+	}
 	update();
 }
 
@@ -795,7 +874,7 @@ bool TreeWidget::processKey(QKeyEvent *e) {
 QRect TreeWidget::selectedRect() const {
 	return (_selected < 0)
 		? QRect()
-		: QRect(0, _selected * RowHeight(), width(), RowHeight());
+		: QRect(0, _lines[_selected].top, width(), RowHeight());
 }
 
 void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
@@ -813,8 +892,7 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 		&& (_lines[index].kind == Kind::Section || !_lines[index].thread)) {
 		return;
 	}
-	_selected = index;
-	update();
+	setSelected(index);
 
 	_menu = nullptr;
 	_menu = base::make_unique_q<Ui::PopupMenu>(
@@ -823,7 +901,7 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 	const auto addAction = Ui::Menu::CreateAddActionCallback(_menu);
 	const auto pos = fromMouse
 		? e->globalPos()
-		: mapToGlobal(QPoint(width() / 2, (index + 1) * RowHeight()));
+		: mapToGlobal(QPoint(width() / 2, _lines[index].top + RowHeight()));
 	if (folder) {
 		const auto controller = _controller;
 		addAction(u"이름 바꾸기"_q, [=] {
@@ -898,8 +976,18 @@ int TreeWidget::indentDepth(const Line &line) const {
 }
 
 int TreeWidget::lineIndexAt(QPoint position) const {
-	const auto index = position.y() / RowHeight();
-	return (index >= 0 && index < int(_lines.size())) ? index : -1;
+	const auto y = position.y();
+	auto i = std::upper_bound(begin(_lines), end(_lines), y, [](
+			int value,
+			const Line &line) {
+		return value < line.top;
+	});
+	if (i == begin(_lines)) {
+		return -1;
+	}
+	--i;
+	// The gap above a folder belongs to no row.
+	return (y < i->top + RowHeight()) ? int(i - begin(_lines)) : -1;
 }
 
 void TreeWidget::leaveEventHook(QEvent *e) {
@@ -997,9 +1085,11 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 	if (index < 0 || e->button() != Qt::LeftButton) {
 		return;
 	}
-	_selected = index;
 	startRipple(index, e->pos());
 	const auto line = _lines[index];
+	if (line.kind != Kind::Section && !line.expandable) {
+		setSelected(index);
+	}
 	const auto x = e->pos().x();
 	const auto left = Scaled(kPadding) + indentDepth(line) * Scaled(kIndent);
 	const auto nameLeft = Scaled(kPadding) + Scaled(kIconWidth) + (indentDepth(line) + 1) * Scaled(kIndent)
@@ -1065,6 +1155,11 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 	auto p = Painter(this);
 	const auto clip = e->rect();
 	p.fillRect(clip, st::dialogsBg);
+	if (_glide.animating() && _selected >= 0) {
+		// On its way the highlight is under every row, not part of one.
+		auto hq = PainterHighQualityEnabler(p);
+		PaintSelection(p, PillRect(glideTop(), width()));
+	}
 
 	const auto sliding = _slide.animating();
 	const auto progress = _slide.value(1.);
@@ -1072,7 +1167,7 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 	// that just appeared stays clipped above the travelling one below it.
 	auto limit = height();
 	for (auto i = int(_lines.size()) - 1; i >= 0; --i) {
-		auto top = i * RowHeight();
+		auto top = _lines[i].top;
 		if (!sliding) {
 			if (top <= clip.bottom() && top + RowHeight() > clip.top()) {
 				paintLine(p, i, top);
@@ -1110,15 +1205,21 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		&& line.filterId == _dragFrom) {
 		p.setOpacity(p.opacity() * 0.4); // The row being carried.
 	}
-	// Only an opened chat or topic gets the accent color.
-	const auto active = selected && (line.kind != Kind::Section);
+	// Only an opened chat or topic gets the accent color,
+	// once the gliding highlight has mostly arrived.
+	const auto highlighted = selected && (line.kind != Kind::Section);
+	const auto active = highlighted && (_glide.value(1.) >= 0.5);
 	const auto hover = hoverValue(id);
 	const auto opacity = p.opacity();
 	auto hq = PainterHighQualityEnabler(p);
 
 	p.setPen(Qt::NoPen);
-	if (selected) {
-		p.setBrush(active ? st::dialogsBgActive : st::dialogsBgOver);
+	if (highlighted) {
+		if (!_glide.animating()) {
+			PaintSelection(p, pill);
+		}
+	} else if (selected) {
+		p.setBrush(st::dialogsBgOver);
 		p.drawRoundedRect(pill, radius, radius);
 	} else if (hover > 0.) {
 		p.setOpacity(opacity * hover);
@@ -1139,13 +1240,32 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		}
 	}
 
+	// A thin guide ties the topics to their chat.
+	if (line.kind == Kind::Topic) {
+		const auto first = !index || (_lines[index - 1].kind != Kind::Topic);
+		const auto last = (index + 1 == int(_lines.size()))
+			|| (_lines[index + 1].kind != Kind::Topic);
+		// Under the middle of the chat's photo, three indents to the left.
+		const auto x = AvatarLeft(Scaled(kPadding)
+			+ Scaled(kIconWidth)
+			+ (indentDepth(line) - 2) * Scaled(kIndent)) + AvatarSize() / 2;
+		const auto from = top + (first ? Scaled(2) : 0);
+		const auto till = top + RowHeight() - (last ? Scaled(6) : 0);
+		const auto thickness = Scaled(15) / 10.;
+		auto color = st::dialogsTextFg->c;
+		color.setAlphaF(0.3);
+		p.fillRect(
+			QRectF(x - thickness / 2., from, thickness, till - from),
+			color);
+	}
+
 	const auto nameFg = active ? st::dialogsNameFgActive : st::dialogsNameFg;
 	const auto toggleFg = active ? st::dialogsNameFgActive : st::dialogsTextFg;
 	const auto open = (_slide.animating() && line.key == _slideKey)
 		? (line.expanded ? _slide.value(1.) : (1. - _slide.value(1.)))
 		: (line.expanded ? 1. : 0.);
-	// Unread counts sit raised right after the name:
-	// red for what notifies, gray for what is muted.
+	// Unread counts sit right after the name:
+	// red for what notifies, faint for what is muted.
 	const auto loudLabel = line.mention
 		? u"@"_q
 		: (line.unread > 0)
@@ -1192,14 +1312,14 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		auto x = std::min(left + font->width(name), right - taken);
 		const auto paint = [&](
 				const QString &label,
-				const style::color &bg,
-				const style::color &fg) {
+				const QColor &bg,
+				const QColor &fg) {
 			if (label.isEmpty()) {
 				return;
 			}
 			const auto badge = QRect(
 				x + badgeGap,
-				top + (RowHeight() - BadgeHeight()) / 2 - Scaled(4),
+				top + (RowHeight() - BadgeHeight()) / 2,
 				badgeWidth(label),
 				BadgeHeight());
 			p.setPen(Qt::NoPen);
@@ -1210,11 +1330,13 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			p.drawText(badge, Qt::AlignCenter, label);
 			x += badgeSpace(label);
 		};
-		paint(loudLabel, st::attentionButtonFg, st::dialogsUnreadFg);
-		paint(
-			quietLabel,
-			active ? st::dialogsUnreadBgMutedActive : st::dialogsUnreadBgMuted,
-			active ? st::dialogsUnreadFgActive : st::dialogsUnreadFg);
+		const auto faintFg = active
+			? st::dialogsNameFgActive->c
+			: st::dialogsTextFg->c;
+		auto faintBg = faintFg;
+		faintBg.setAlphaF(0.18);
+		paint(loudLabel, st::attentionButtonFg->c, st::dialogsUnreadFg->c);
+		paint(quietLabel, faintBg, faintFg);
 		p.setOpacity(was);
 	};
 
@@ -1245,9 +1367,13 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			QPointF(chevron + Scaled(kToggleWidth) / 2., rect.center().y() + 1),
 			open,
 			toggleFg->c);
-		p.setPen(line.depth ? toggleFg : nameFg);
+		const auto titleFont = Zoomed(st::semiboldFont);
+		p.setPen(toggleFg);
 		drawName(
-			Zoomed(st::semiboldFont),
+			style::font(
+				titleFont->size() - Scaled(1),
+				titleFont->flags(),
+				titleFont->family()),
 			chevron + Scaled(kToggleWidth) + Scaled(4),
 			width() - Scaled(kPadding),
 			1. - open); // A closed section tells what waits inside.
