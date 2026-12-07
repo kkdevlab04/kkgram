@@ -2555,6 +2555,14 @@ void SessionController::setActiveChatEntry(Dialogs::RowDescriptor row) {
 		wasHistory->setFakeUnreadWhileOpened(false);
 		_invitePeekTimer.cancel();
 	}
+	// An opened topic keeps its forum in the unread folder, like a chat.
+	if (was.key.topic()
+		&& was.key.owningHistory() != row.key.owningHistory()) {
+		was.key.owningHistory()->setFakeUnreadWhileOpened(false);
+	}
+	if (row.key.topic()) {
+		row.key.owningHistory()->setFakeUnreadWhileOpened(true);
+	}
 	_activeChatEntry = row;
 	if (nowHistory) {
 		nowHistory->setFakeUnreadWhileOpened(true);
@@ -2606,7 +2614,7 @@ void SessionController::checkInvitePeek() {
 }
 
 void SessionController::resetFakeUnreadWhileOpened() {
-	if (const auto history = _activeChatEntry.current().key.history()) {
+	if (const auto history = _activeChatEntry.current().key.owningHistory()) {
 		history->setFakeUnreadWhileOpened(false);
 	}
 }
