@@ -209,6 +209,11 @@ private:
 				bots.push_back(bot);
 			}
 		}
+		bots.erase(
+			ranges::remove_if(bots, [](not_null<UserData*> bot) {
+				return bot->isInaccessible(); // Deleted ones go.
+			}),
+			end(bots));
 		ranges::sort(bots, ranges::less(), [](not_null<UserData*> bot) {
 			return bot->name();
 		});

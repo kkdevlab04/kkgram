@@ -12,6 +12,7 @@
 #include "data/data_channel.h"
 #include "data/data_chat.h"
 #include "data/data_chat_filters.h"
+#include "data/data_folder.h"
 #include "data/data_user.h"
 #include "history/view/history_view_text_zoom.h"
 #include "data/data_forum.h"
@@ -68,6 +69,7 @@ constexpr auto kPillRadius = 7;
 constexpr auto kSectionGap = 10;
 constexpr auto kTabsSkip = 8;
 const auto kUnreadTabKey = u"t:unread"_q;
+const auto kArchiveKey = u"a:archive"_q; // Present while unfolded.
 const auto kPinAllKey = u"p:all"_q;
 const auto kPinUnreadKey = u"p:unread"_q;
 constexpr auto kHoverDuration = crl::time(150);
@@ -945,7 +947,10 @@ void TreeWidget::rebuild() {
 		}
 
 		// Chats of this folder, split into bot and non-bot groups.
-		const auto &rows = filters.chatsList(filterId)->indexed()->all();
+		// "All chats" is the main list, no folder list is kept for it.
+		const auto &rows = (filterId
+			? filters.chatsList(filterId)
+			: data.chatsList(nullptr))->indexed()->all();
 		auto chats = std::vector<Line>();
 		auto bots = std::vector<Line>();
 		const auto isBotFolder = (filterId && filterId == botFolder);
@@ -966,7 +971,11 @@ void TreeWidget::rebuild() {
 		if (isBotFolder) {
 			// Every owned bot sits here, even one not added to the folder.
 			for (const auto &id : _ownBots) {
-				addChat(data.history(id), filterId, own);
+				const auto history = data.history(id);
+				const auto user = history->peer->asUser();
+				if (!user || !user->isInaccessible()) { // Deleted ones go.
+					addChat(history, filterId, own);
+				}
 			}
 			addGroup(filterId, "m", u"내 봇"_q, own);
 			addGroup(filterId, "o", u"외부 봇"_q, bots);
@@ -983,6 +992,34 @@ void TreeWidget::rebuild() {
 			setTotals(_lines[header], inside);
 			if (folderCollapsed) {
 				_lines.erase(begin(_lines) + header + 1, end(_lines));
+			}
+		}
+	}
+	// Archived chats are in no folder list, folded until asked for.
+	const auto archive = data.folderLoaded(Data::Folder::kId);
+	if (!_shownFilterId
+		&& archive
+		&& !archive->chatsList()->indexed()->empty()) {
+		const auto expanded = isCollapsed(kArchiveKey);
+		auto archived = std::vector<Line>();
+		for (const auto row : archive->chatsList()->indexed()->all()) {
+			if (const auto history = row->key().entry()->asHistory()) {
+				addChat(history, FilterId(0), archived);
+			}
+		}
+		_lines.push_back({
+			.kind = Kind::Section,
+			.depth = 0,
+			.text = tr::lng_archived_name(tr::now),
+			.key = kArchiveKey,
+			.expandable = true,
+			.expanded = expanded,
+		});
+		setTotals(_lines.back(), archived);
+		if (expanded) {
+			_lines.insert(end(_lines), begin(archived), end(archived));
+			if (!archive->chatsList()->loaded()) {
+				_controller->session().api().requestDialogs(archive);
 			}
 		}
 	}
@@ -1069,6 +1106,9 @@ void TreeWidget::openLine(int index) {
 }
 
 bool TreeWidget::processKey(QKeyEvent *e) {
+	if (e->modifiers() & (Qt::ControlModifier | Qt::AltModifier)) {
+		return false;
+	}
 	switch (e->key()) {
 	case Qt::Key_Left:
 	case Qt::Key_Right:

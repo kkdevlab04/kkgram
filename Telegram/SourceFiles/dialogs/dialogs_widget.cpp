@@ -1649,7 +1649,8 @@ void Widget::setupFolderTree(not_null<Window::SessionController*> controller) {
 		_search->changes() | rpl::to_empty,
 		session().changes().entryUpdates(
 			Data::EntryUpdate::Flag::Repaint) | rpl::to_empty,
-		session().data().chatsFilters().changed()
+		session().data().chatsFilters().changed(),
+		session().data().chatsListChanges() | rpl::to_empty
 	) | rpl::on_next([=] {
 		_tree->rebuild();
 		updateTree();
