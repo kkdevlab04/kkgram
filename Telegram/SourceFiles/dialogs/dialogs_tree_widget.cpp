@@ -68,6 +68,8 @@ constexpr auto kPillRadius = 7;
 constexpr auto kSectionGap = 10;
 constexpr auto kTabsSkip = 8;
 const auto kUnreadTabKey = u"t:unread"_q;
+const auto kPinAllKey = u"p:all"_q;
+const auto kPinUnreadKey = u"p:unread"_q;
 constexpr auto kHoverDuration = crl::time(150);
 constexpr auto kSlideDuration = crl::time(220);
 constexpr auto kAutoScrollInterval = crl::time(30);
@@ -292,7 +294,13 @@ TreeWidget::TreeWidget(
 , _host(parent) {
 	setMouseTracking(true);
 	_collapsed = _controller->session().settings().treeCollapsed();
+	if (isCollapsed(kPinUnreadKey) && !isCollapsed(kUnreadTabKey)) {
+		_collapsed.push_back(kUnreadTabKey);
+	} else if (isCollapsed(kPinAllKey)) {
+		_collapsed.removeAll(kUnreadTabKey);
+	}
 	_tabs = Ui::CreateChild<Ui::RpWidget>(_host);
+	_tabs->setContextMenuPolicy(Qt::PreventContextMenu);
 	_tabs->setCursor(style::cur_pointer);
 	_tabs->hide();
 	_tabs->paintRequest() | rpl::on_next([=] {
@@ -301,8 +309,11 @@ TreeWidget::TreeWidget(
 	_tabs->events() | rpl::on_next([=](not_null<QEvent*> e) {
 		if (e->type() == QEvent::MouseButtonPress) {
 			const auto mouse = static_cast<QMouseEvent*>(e.get());
+			const auto unread = (mouse->pos().x() >= _tabs->width() / 2);
 			if (mouse->button() == Qt::LeftButton) {
-				setUnreadTab(mouse->pos().x() >= _tabs->width() / 2);
+				setUnreadTab(unread);
+			} else if (mouse->button() == Qt::RightButton) {
+				openTabsMenu(unread, mouse->globalPos());
 			}
 		}
 	}, lifetime());
@@ -477,6 +488,33 @@ void TreeWidget::setUnreadTab(bool shown) {
 	_scrollRequests.fire(-QWIDGETSIZE_MAX); // Each tab starts at its top.
 }
 
+void TreeWidget::openTabsMenu(bool unread, QPoint globalPosition) {
+	const auto pinned = isCollapsed(unread ? kPinUnreadKey : kPinAllKey);
+	_menu = nullptr;
+	_menu = base::make_unique_q<Ui::PopupMenu>(
+		this,
+		st::popupMenuExpandedSeparator);
+	const auto addAction = Ui::Menu::CreateAddActionCallback(_menu);
+	addAction(
+		pinned ? u"고정 해제"_q : u"기본 탭으로 고정"_q,
+		[=] { pinTab(unread, !pinned); },
+		pinned ? &st::menuIconUnpin : &st::menuIconPin);
+	_menu->popup(globalPosition);
+}
+
+void TreeWidget::pinTab(bool unread, bool pin) {
+	_collapsed.removeAll(kPinAllKey);
+	_collapsed.removeAll(kPinUnreadKey);
+	if (pin) {
+		_collapsed.push_back(unread ? kPinUnreadKey : kPinAllKey);
+	}
+	saveState();
+	if (pin) {
+		setUnreadTab(unread);
+	}
+	_tabs->update();
+}
+
 void TreeWidget::paintTabs() {
 	auto p = Painter(_tabs);
 	auto hq = PainterHighQualityEnabler(p);
@@ -502,7 +540,10 @@ void TreeWidget::paintTabs() {
 			p.setBrush(st::dialogsBgActive);
 			p.drawRoundedRect(rect, radius, radius);
 		}
-		const auto text = unread ? u"안 읽음"_q : u"전체"_q;
+		const auto pin = isCollapsed(unread ? kPinUnreadKey : kPinAllKey)
+			? u"📌 "_q
+			: QString();
+		const auto text = pin + (unread ? u"안 읽음"_q : u"전체"_q);
 		const auto loud = !unread
 			? QString()
 			: _tabCounts.mention

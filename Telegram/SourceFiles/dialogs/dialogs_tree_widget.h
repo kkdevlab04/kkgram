@@ -98,6 +98,9 @@ private:
 	// "All" / "Unread" above the rows, for accounts with such a folder.
 	void setUnreadTab(bool shown);
 	void paintTabs();
+	// A pinned tab is the one shown when the app starts.
+	void openTabsMenu(bool unread, QPoint globalPosition);
+	void pinTab(bool unread, bool pin);
 	[[nodiscard]] float64 hoverValue(const LineId &id) const;
 	void setHovered(int index);
 	void startRipple(int index, QPoint position);
