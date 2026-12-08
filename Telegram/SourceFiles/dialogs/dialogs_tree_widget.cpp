@@ -92,7 +92,7 @@ constexpr auto kBotFatherId = BareId(93372553);
 constexpr auto kDraftWidth = 18;
 constexpr auto kTopicCellWidth = 56; // The narrowest topic column.
 constexpr auto kTopicRightMargin = 24; // Free space after the columns.
-constexpr auto kTopicColumns = 3;
+constexpr auto kRowSixths = 6; // A topic takes a third or a half.
 
 [[nodiscard]] int Scaled(int value) {
 	return style::ConvertScale(value);
@@ -541,14 +541,14 @@ std::pair<QString, QString> TreeWidget::BadgeLabels(const Line &line) {
 }
 
 void TreeWidget::placeLines() {
-	// A long name takes more than one column instead of being cut.
+	// Short names stand three in a row, long ones two and may be cut.
 	auto bottom = headerHeight();
-	auto column = 0;
+	auto used = 0; // Sixths of the topic row.
 	for (auto &line : _lines) {
 		if (line.kind != Kind::Topic) {
-			if (column) {
+			if (used) {
 				bottom += RowHeight();
-				column = 0;
+				used = 0;
 			}
 			if (line.kind == Kind::Section
 				&& !line.depth
@@ -570,11 +570,9 @@ void TreeWidget::placeLines() {
 		const auto available = std::max(
 			width() - Scaled(kTopicRightMargin) - left,
 			1);
-		const auto columns = std::clamp(
-			available / Scaled(kTopicCellWidth + 4 * HistoryView::TextZoom()),
-			1,
-			kTopicColumns);
-		const auto cell = std::max(available / columns, 1);
+		const auto sixth = available / float64(kRowSixths);
+		const auto thirds = available
+			>= 3 * Scaled(kTopicCellWidth + 4 * HistoryView::TextZoom());
 		const auto &[loud, quiet] = BadgeLabels(line);
 		const auto &font = (line.unread > 0 || line.quiet > 0)
 			? st::semiboldFont
@@ -586,17 +584,17 @@ void TreeWidget::placeLines() {
 			+ BadgeSpace(loud)
 			+ BadgeSpace(quiet)
 			+ Scaled(1);
-		const auto span = std::clamp((needed + cell - 1) / cell, 1, columns);
-		if (column + span > columns) {
+		const auto span = (thirds && needed <= int(2 * sixth)) ? 2 : 3;
+		if (used + span > kRowSixths) {
 			bottom += RowHeight();
-			column = 0;
+			used = 0;
 		}
 		line.top = bottom;
-		line.left = left + column * cell;
-		line.width = span * cell;
-		column += span;
+		line.left = left + int(used * sixth);
+		line.width = int((used + span) * sixth) - int(used * sixth);
+		used += span;
 	}
-	if (column) {
+	if (used) {
 		bottom += RowHeight();
 	}
 	const auto viewport = parentWidget() ? parentWidget()->height() : 0;
