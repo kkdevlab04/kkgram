@@ -69,6 +69,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "styles/style_info.h"
 #include "styles/style_menu_icons.h"
 
+#include <QtCore/QMimeData>
+#include <QtCore/QRegularExpression>
 #include <QtGui/QClipboard>
 #include <QtGui/QGuiApplication>
 
@@ -198,6 +200,117 @@ private:
 
 };
 
+// Never drawn or stored: the key goes from the BotFather chat to the clipboard.
+class BotKeyRow final : public Ui::AbstractButton {
+public:
+	BotKeyRow(
+		QWidget *parent,
+		not_null<Window::SessionController*> window,
+		not_null<UserData*> bot)
+	: AbstractButton(parent)
+	, _window(window)
+	, _id(QString::number(peerToUser(bot->id).bare)) {
+		setAccessibleName(u"API 키 복사"_q);
+		resize(parent->width(), st::normalFont->height + 2 * kSkip);
+		setClickedCallback([=] { copyKey(); });
+	}
+
+protected:
+	void paintEvent(QPaintEvent *e) override {
+		auto p = Painter(this);
+		p.fillRect(e->rect(), isOver() ? st::windowBgOver : st::windowBg);
+		p.setFont(st::normalFont);
+		p.setPen(st::windowActiveTextFg);
+		p.drawText(
+			kPadding,
+			kSkip + st::normalFont->ascent,
+			st::normalFont->elided(
+				u"API 키 ••••••••  누르면 복사"_q,
+				width() - 2 * kPadding));
+	}
+
+private:
+	void copyKey() {
+		const auto session = &_window->session();
+		const auto father = session->data().userLoaded(
+			UserId(BareId(93372553)));
+		if (!father) {
+			_window->showToast(u"BotFather 대화를 한 번 연 뒤 눌러 주세요."_q);
+			return;
+		}
+		session->api().request(MTPmessages_Search(
+			MTP_flags(MTPmessages_Search::Flags()),
+			father->input(),
+			MTP_string(_id),
+			MTP_inputPeerEmpty(),
+			MTP_inputPeerEmpty(),
+			MTP_vector<MTPReaction>(),
+			MTP_int(0),
+			MTP_inputMessagesFilterEmpty(),
+			MTP_int(0),
+			MTP_int(0),
+			MTP_int(0),
+			MTP_int(0),
+			MTP_int(20),
+			MTP_int(0),
+			MTP_int(0),
+			MTP_long(0)
+		)).done(crl::guard(this, [=](const MTPmessages_Messages &result) {
+			const auto key = findKey(result);
+			if (key.isEmpty()) {
+				_window->showToast(u"BotFather 대화에서 키를 못 찾았어요."_q);
+				return;
+			}
+			copySecret(key);
+			_window->showToast(u"API 키를 복사했어요. 남에게 보내지 마세요."_q);
+		})).fail(crl::guard(this, [=] {
+			_window->showToast(u"API 키를 가져오지 못했어요."_q);
+		})).send();
+	}
+
+	static void copySecret(const QString &text) {
+		auto data = std::make_unique<QMimeData>();
+		data->setText(text);
+		for (const auto name : {
+			"ExcludeClipboardContentFromMonitorProcessing",
+			"CanIncludeInClipboardHistory",
+			"CanUploadToCloudClipboard",
+		}) {
+			data->setData(
+				u"application/x-qt-windows-mime;value=\"%1\""_q.arg(name),
+				QByteArray(4, char(0)));
+		}
+		QGuiApplication::clipboard()->setMimeData(data.release());
+	}
+
+	// Newest first, so a reissued key wins over the old one.
+	[[nodiscard]] QString findKey(const MTPmessages_Messages &result) const {
+		const auto pattern = QRegularExpression(
+			u"(?<!\\d)%1:[A-Za-z0-9_-]{30,}"_q.arg(_id));
+		auto found = QString();
+		result.match([](const MTPDmessages_messagesNotModified &) {
+		}, [&](const auto &data) {
+			for (const auto &message : data.vmessages().v) {
+				message.match([&](const MTPDmessage &data) {
+					const auto match = pattern.match(qs(data.vmessage()));
+					if (found.isEmpty() && match.hasMatch()) {
+						found = match.captured();
+					}
+				}, [](const auto &) {
+				});
+			}
+		});
+		return found;
+	}
+
+	static constexpr auto kSkip = 5;
+	static constexpr auto kPadding = 16;
+
+	const not_null<Window::SessionController*> _window;
+	const QString _id;
+
+};
+
 // The bots of a group (or a bot's own chat) with their IDs.
 [[nodiscard]] Ui::VerticalBlocks::Part MakeBotsPart(
 		not_null<QWidget*> parent,
@@ -247,6 +360,9 @@ private:
 				: u"이 방의 봇 %1 (누르면 ID 복사)"_q.arg(bots.size())));
 			for (const auto &bot : bots) {
 				inner->add(object_ptr<BotRow>(inner, window, bot));
+				if (bot->botInfo && bot->botInfo->canEditInformation) {
+					inner->add(object_ptr<BotKeyRow>(inner, window, bot));
+				}
 			}
 		}
 		inner->resizeToWidth(inner->width());
