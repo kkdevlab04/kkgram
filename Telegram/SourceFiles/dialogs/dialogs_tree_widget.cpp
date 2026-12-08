@@ -102,7 +102,7 @@ constexpr auto kDraftWidth = 18;
 }
 
 [[nodiscard]] int FilterHeight() {
-	return st::dialogsFilter.heightMin + Scaled(8);
+	return st::dialogsTreeFilter.heightMin + Scaled(8);
 }
 
 [[nodiscard]] int BadgeHeight() {
@@ -393,11 +393,11 @@ void TreeWidget::setupFilter() {
 	}, lifetime());
 	_filter = Ui::CreateChild<Ui::InputField>(
 		_filterBar,
-		st::dialogsFilter,
+		st::dialogsTreeFilter,
 		rpl::single(u"목록에서 거르기"_q));
 	_cancelFilter = Ui::CreateChild<Ui::CrossButton>(
 		_filterBar,
-		st::dialogsCancelSearch);
+		st::dialogsTreeCancelSearch);
 	_cancelFilter->setClickedCallback([=] {
 		clearQuery();
 		_filter->setFocus();
@@ -1332,7 +1332,7 @@ void TreeWidget::rebuild() {
 		skip,
 		Scaled(4),
 		std::max(width() - 2 * skip, 0),
-		st::dialogsFilter.heightMin);
+		st::dialogsTreeFilter.heightMin);
 	_cancelFilter->moveToRight(skip, Scaled(4));
 	_filterBar->raise();
 	update();

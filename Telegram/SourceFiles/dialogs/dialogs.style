@@ -370,6 +370,24 @@ dialogsCancelSearch: CrossButton {
 	ripple: emptyRippleAnimation;
 }
 
+// The tree filter is slimmer than the search field above it.
+dialogsTreeFilter: InputField(dialogsFilter) {
+	textMargins: margins(12px, 5px, 30px, 2px);
+	borderRadius: 14px;
+	heightMin: 28px;
+}
+dialogsTreeCancelSearch: CrossButton(dialogsCancelSearch) {
+	width: 28px;
+	height: 28px;
+
+	cross: CrossAnimation {
+		size: 28px;
+		skip: 9px;
+		stroke: 1.5;
+		minScale: 0.3;
+	}
+}
+
 dialogsCalendarTopBar: IconButton(dialogsCalendar) {
 	width: 26px;
 }
@@ -822,6 +840,7 @@ searchedBarPosition: point(14px, 5px);
 searchedBarLabel: FlatLabel(defaultFlatLabel) {
 	textFg: searchedBarFg;
 	margin: margins(14px, 5px, 14px, 5px);
+	maxHeight: 20px; // One elided line in a narrow column.
 }
 searchedBarLink: LinkButton(defaultLinkButton) {
 	color: searchedBarFg;

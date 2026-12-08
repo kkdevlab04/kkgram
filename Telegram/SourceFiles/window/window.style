@@ -31,7 +31,7 @@ windowShellUnavailableLabel: FlatLabel(defaultFlatLabel) {
 }
 windowShellUnavailablePadding: margins(24px, 24px, 24px, 24px);
 
-columnMinimalWidthLeft: 260px;
+columnMinimalWidthLeft: 180px;
 columnMaximalWidthLeft: 540px;
 columnMinimalWidthMain: 380px;
 columnMinimalWidthThird: 292px;
