@@ -90,6 +90,8 @@ constexpr auto kSlideDuration = crl::time(220);
 constexpr auto kAutoScrollInterval = crl::time(30);
 constexpr auto kBotFatherId = BareId(93372553);
 constexpr auto kDraftWidth = 18;
+constexpr auto kTopicCellWidth = 60; // The narrowest topic column.
+constexpr auto kTopicColumns = 3;
 
 [[nodiscard]] int Scaled(int value) {
 	return style::ConvertScale(value);
@@ -176,12 +178,6 @@ int PaintBadge(
 
 [[nodiscard]] int AvatarLeft(int nameLeft) {
 	return nameLeft - Scaled(6) - AvatarSize();
-}
-
-// Rounded background of a row, inset from the column edges.
-[[nodiscard]] QRect PillRect(int top, int width) {
-	return QRect(0, top, width, RowHeight()).marginsRemoved(
-		{ Scaled(kPillSkip), Scaled(1), Scaled(kPillSkip), Scaled(1) });
 }
 
 // The opened chat: filled pill with an accent bar on its left edge.
@@ -525,6 +521,86 @@ TreeWidget::LineId TreeWidget::IdOf(const Line &line) {
 	return { line.filterId, line.key, line.thread.get() };
 }
 
+// Inset from the column edges, a topic cell only from its neighbors.
+QRect TreeWidget::PillRect(const Line &line, int top) {
+	const auto skip = Scaled((line.kind == Kind::Topic) ? 1 : kPillSkip);
+	return QRect(line.left, top, line.width, RowHeight()).marginsRemoved(
+		{ skip, Scaled(1), skip, Scaled(1) });
+}
+
+std::pair<QString, QString> TreeWidget::BadgeLabels(const Line &line) {
+	return {
+		(line.mention
+			? u"@"_q
+			: (line.unread > 0)
+			? QString::number(line.unread)
+			: QString()),
+		(line.quiet > 0) ? QString::number(line.quiet) : QString(),
+	};
+}
+
+void TreeWidget::placeLines() {
+	// A long name takes more than one column instead of being cut.
+	auto bottom = headerHeight();
+	auto column = 0;
+	for (auto &line : _lines) {
+		if (line.kind != Kind::Topic) {
+			if (column) {
+				bottom += RowHeight();
+				column = 0;
+			}
+			if (line.kind == Kind::Section
+				&& !line.depth
+				&& bottom > headerHeight()) {
+				bottom += Scaled(kSectionGap);
+			}
+			line.top = bottom;
+			line.left = 0;
+			line.width = width();
+			bottom += RowHeight();
+			continue;
+		}
+		const auto nameLeft = Scaled(kPadding)
+			+ Scaled(kIconWidth)
+			+ (indentDepth(line) + 1) * Scaled(kIndent)
+			- st::defaultForumTopicIcon.size
+			- 2;
+		const auto left = AvatarLeft(nameLeft) - Scaled(4);
+		const auto available = std::max(width() - Scaled(2) - left, 1);
+		const auto columns = std::clamp(
+			available / Scaled(kTopicCellWidth + 4 * HistoryView::TextZoom()),
+			1,
+			kTopicColumns);
+		const auto cell = std::max(available / columns, 1);
+		const auto &[loud, quiet] = BadgeLabels(line);
+		const auto &font = (line.unread > 0 || line.quiet > 0)
+			? st::semiboldFont
+			: st::dialogsTextFont;
+		const auto needed = Scaled(4)
+			+ AvatarSize()
+			+ Scaled(3)
+			+ Zoomed(font)->width(line.text)
+			+ BadgeSpace(loud)
+			+ BadgeSpace(quiet)
+			+ Scaled(1);
+		const auto span = std::clamp((needed + cell - 1) / cell, 1, columns);
+		if (column + span > columns) {
+			bottom += RowHeight();
+			column = 0;
+		}
+		line.top = bottom;
+		line.left = left + column * cell;
+		line.width = span * cell;
+		column += span;
+	}
+	if (column) {
+		bottom += RowHeight();
+	}
+	const auto viewport = parentWidget() ? parentWidget()->height() : 0;
+	// Fill the whole scroll viewport, so the space below rows is not black.
+	resize(width(), std::max(bottom, viewport));
+}
+
 float64 TreeWidget::hoverValue(const LineId &id) const {
 	const auto target = (id == _hovered) ? 1. : 0.;
 	const auto i = _hoverFades.find(id);
@@ -557,7 +633,7 @@ void TreeWidget::setHovered(int index) {
 }
 
 void TreeWidget::startRipple(int index, QPoint position) {
-	const auto pill = PillRect(_lines[index].top, width());
+	const auto pill = PillRect(_lines[index], _lines[index].top);
 	if (pill.isEmpty()) {
 		return;
 	}
@@ -958,7 +1034,7 @@ void TreeWidget::updateTopicDrop(QPoint position) {
 		&& line.filterId == _dragFrom
 		&& topic->history() == dragged->asTopic()->history()) {
 		_dropTopic = line.thread;
-		_dropAfter = ((position.y() - line.top) * 2 > RowHeight());
+		_dropAfter = ((position.x() - line.left) * 2 > line.width);
 	}
 }
 
@@ -1298,16 +1374,7 @@ void TreeWidget::rebuild() {
 	if (filtering) {
 		keepMatching();
 	}
-	auto bottom = headerHeight();
-	for (auto &line : _lines) {
-		if (line.kind == Kind::Section
-			&& !line.depth
-			&& bottom > headerHeight()) {
-			bottom += Scaled(kSectionGap);
-		}
-		line.top = bottom;
-		bottom += RowHeight();
-	}
+	placeLines();
 	const auto selected = ranges::find(_lines, _selectedId, &TreeWidget::IdOf);
 	_selected = (selected != end(_lines))
 		? int(selected - begin(_lines))
@@ -1319,9 +1386,6 @@ void TreeWidget::rebuild() {
 			_selectedId = IdOf(_lines[_selected]);
 		}
 	}
-	// Fill the whole scroll viewport, so the empty space below rows is not black.
-	const auto viewport = parentWidget() ? parentWidget()->height() : 0;
-	resize(width(), std::max(bottom, viewport));
 	_tabs->setVisible(_tabsHeight > 0);
 	_tabs->setGeometry(0, 0, width(), _tabsHeight);
 	_tabs->raise();
@@ -1348,11 +1412,14 @@ void TreeWidget::moveSelection(int delta) {
 		: std::clamp(_selected + delta, 0, last));
 }
 
-int TreeWidget::glideTop() const {
-	return anim::interpolate(
-		_glideFrom,
-		_lines[_selected].top,
-		_glide.value(1.));
+QRect TreeWidget::glideRect() const {
+	const auto to = PillRect(_lines[_selected], _lines[_selected].top);
+	const auto progress = _glide.value(1.);
+	return QRect(
+		anim::interpolate(_glideFrom.x(), to.x(), progress),
+		anim::interpolate(_glideFrom.y(), to.y(), progress),
+		anim::interpolate(_glideFrom.width(), to.width(), progress),
+		to.height());
 }
 
 void TreeWidget::setSelected(int index) {
@@ -1365,7 +1432,9 @@ void TreeWidget::setSelected(int index) {
 	};
 	const auto glides = highlighted(_selected) && highlighted(index);
 	if (glides) {
-		_glideFrom = _glide.animating() ? glideTop() : _lines[_selected].top;
+		_glideFrom = _glide.animating()
+			? glideRect()
+			: PillRect(_lines[_selected], _lines[_selected].top);
 	}
 	_selected = index;
 	_selectedId = (index >= 0) ? IdOf(_lines[index]) : LineId();
@@ -1571,7 +1640,9 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 	const auto addAction = Ui::Menu::CreateAddActionCallback(_menu);
 	const auto pos = fromMouse
 		? e->globalPos()
-		: mapToGlobal(QPoint(width() / 2, _lines[index].top + RowHeight()));
+		: mapToGlobal(QPoint(
+			_lines[index].left + _lines[index].width / 2,
+			_lines[index].top + RowHeight()));
 	if (header) {
 		const auto folder = _lines[index].filterId;
 		if (folder) {
@@ -1676,7 +1747,21 @@ int TreeWidget::lineIndexAt(QPoint position) const {
 	}
 	--i;
 	// The gap above a folder belongs to no row.
-	return (y < i->top + RowHeight()) ? int(i - begin(_lines)) : -1;
+	if (y >= i->top + RowHeight()) {
+		return -1;
+	}
+	// Topics of one row are told apart by where they sit across it.
+	const auto top = i->top;
+	while (true) {
+		if (i->kind != Kind::Topic
+			|| (position.x() >= i->left
+				&& position.x() < i->left + i->width)) {
+			return int(i - begin(_lines));
+		} else if (i == begin(_lines) || (i - 1)->top != top) {
+			return -1;
+		}
+		--i;
+	}
 }
 
 void TreeWidget::leaveEventHook(QEvent *e) {
@@ -1902,7 +1987,7 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 	if (_glide.animating() && _selected >= 0) {
 		// On its way the highlight is under every row, not part of one.
 		auto hq = PainterHighQualityEnabler(p);
-		PaintSelection(p, PillRect(glideTop(), width()));
+		PaintSelection(p, glideRect());
 	}
 
 	const auto sliding = _slide.animating();
@@ -1937,7 +2022,7 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 	const auto &line = _lines[index];
 	const auto id = IdOf(line);
 	const auto rect = QRect(0, top, width(), RowHeight());
-	const auto pill = PillRect(top, width());
+	const auto pill = PillRect(line, top);
 	const auto radius = Scaled(kPillRadius);
 	const auto selected = (index == _selected);
 	const auto restore = gsl::finally([&, was = p.opacity()] {
@@ -1986,11 +2071,16 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		}
 	}
 
-	// A thin guide ties the topics to their chat.
-	if (line.kind == Kind::Topic) {
+	// A thin guide ties the topics to their chat, drawn once per row.
+	if (line.kind == Kind::Topic
+		&& (!index || _lines[index - 1].top != line.top)) {
 		const auto first = !index || (_lines[index - 1].kind != Kind::Topic);
-		const auto last = (index + 1 == int(_lines.size()))
-			|| (_lines[index + 1].kind != Kind::Topic);
+		auto next = index + 1;
+		while (next != int(_lines.size()) && _lines[next].top == line.top) {
+			++next;
+		}
+		const auto last = (next == int(_lines.size()))
+			|| (_lines[next].kind != Kind::Topic);
 		// Under the middle of the chat's photo, three indents to the left.
 		const auto x = AvatarLeft(Scaled(kPadding)
 			+ Scaled(kIconWidth)
@@ -2012,14 +2102,9 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		: (line.expanded ? 1. : 0.);
 	// Unread counts sit right after the name:
 	// red for what notifies, faint for what is muted.
-	const auto loudLabel = line.mention
-		? u"@"_q
-		: (line.unread > 0)
-		? QString::number(line.unread)
-		: QString();
-	const auto quietLabel = (line.quiet > 0)
-		? QString::number(line.quiet)
-		: QString();
+	const auto labels = BadgeLabels(line);
+	const auto &loudLabel = labels.first;
+	const auto &quietLabel = labels.second;
 	const auto drawName = [&](
 			const style::font &font,
 			int left,
@@ -2098,12 +2183,16 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 	}
 
 	// Names line up under the folder name, past the folder icon slot.
-	const auto nameLeft = Scaled(kPadding) + Scaled(kIconWidth) + (indentDepth(line) + 1) * Scaled(kIndent)
-		- (line.kind == Kind::Topic ? st::defaultForumTopicIcon.size + 2 : 0);
 	const auto icon = iconOf(line.iconKey);
 	const auto size = AvatarSize();
+	const auto cell = (line.kind == Kind::Topic);
+	const auto nameLeft = cell
+		? (line.left + Scaled(4) + size + Scaled(3))
+		: (Scaled(kPadding)
+			+ Scaled(kIconWidth)
+			+ (indentDepth(line) + 1) * Scaled(kIndent));
 	const auto avatar = QRect(
-		AvatarLeft(nameLeft),
+		cell ? (line.left + Scaled(4)) : AvatarLeft(nameLeft),
 		top + (RowHeight() - size) / 2,
 		size,
 		size);
@@ -2173,8 +2262,9 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		&& !line.expandable
 		&& thread != _active.get()
 		&& HasDraft(thread);
-	const auto nameRight = width()
-		- Scaled(kPadding)
+	const auto nameRight = (cell
+		? (line.left + line.width - Scaled(1))
+		: (width() - Scaled(kPadding)))
 		- (line.expandable ? Scaled(kToggleWidth) + 4 : 0)
 		- (draft ? Scaled(kDraftWidth) : 0);
 	p.setPen(nameFg);
@@ -2199,18 +2289,15 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		&& thread == _dropTopic.get()
 		&& line.filterId == _dragFrom) {
 		const auto thickness = Scaled(3);
-		const auto y = _dropAfter ? (top + RowHeight() - thickness) : top;
+		const auto x = _dropAfter
+			? (line.left + line.width - thickness)
+			: line.left;
 		p.setPen(Qt::NoPen);
 		p.setBrush(st::windowBgActive);
 		p.drawRoundedRect(
-			QRect(avatar.x(), y, width() - Scaled(kPadding) - avatar.x(), thickness),
+			QRect(x, top + Scaled(3), thickness, RowHeight() - Scaled(6)),
 			thickness / 2.,
 			thickness / 2.);
-		p.drawEllipse(QRect(
-			avatar.x() - Scaled(6),
-			y - Scaled(2),
-			thickness + Scaled(4),
-			thickness + Scaled(4)));
 	}
 }
 

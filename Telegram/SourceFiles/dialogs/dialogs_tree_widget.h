@@ -99,11 +99,20 @@ private:
 		bool mention = false;
 		base::weak_ptr<Data::Thread> thread; // Topics can be deleted.
 		int top = 0; // Folders stand apart, so rows are not evenly spaced.
+		int left = 0; // Topics share a row, other lines take all of it.
+		int width = 0;
 	};
 	// Identifies a row across rebuilds: folder, collapse key, thread.
 	using LineId = std::tuple<FilterId, QString, const void*>;
 
 	[[nodiscard]] static LineId IdOf(const Line &line);
+	// Rounded background of a line drawn at the given height.
+	[[nodiscard]] static QRect PillRect(const Line &line, int top);
+	// Unread badge texts: what notifies and what is muted.
+	[[nodiscard]] static std::pair<QString, QString> BadgeLabels(
+		const Line &line);
+	// Lays topics out in columns under their chat.
+	void placeLines();
 	// Adds what waits unread in a chat, or in all topics of a forum.
 	static void AddCounts(Line &to, not_null<History*> history);
 	// "All" / "Unread" above the rows, for accounts with such a folder.
@@ -136,7 +145,7 @@ private:
 	void moveSelection(int delta);
 	void setSelected(int index);
 	// Where the highlight is now, while it moves to the selected row.
-	[[nodiscard]] int glideTop() const;
+	[[nodiscard]] QRect glideRect() const;
 	void openLine(int index);
 	[[nodiscard]] int lineOf(const Data::Thread *thread) const;
 	void selectActive(); // The highlight follows the open chat.
@@ -200,7 +209,7 @@ private:
 	int _selected = -1;
 	LineId _selectedId; // Keeps the same row selected across rebuilds.
 	Ui::Animations::Simple _glide;
-	int _glideFrom = 0;
+	QRect _glideFrom;
 	std::vector<PeerId> _ownBots;
 	History *_dragHistory = nullptr; // Pressed chat row, may become a drag.
 	FilterId _dragFrom = 0;
