@@ -27,6 +27,8 @@ class QKeyEvent;
 class QContextMenuEvent;
 
 namespace Ui {
+class CrossButton;
+class InputField;
 class PopupMenu;
 class RippleAnimation;
 } // namespace Ui
@@ -110,6 +112,13 @@ private:
 	// A pinned tab is the one shown when the app starts.
 	void openTabsMenu(bool unread, QPoint globalPosition);
 	void pinTab(bool unread, bool pin);
+	// The box under the tabs: only rows with the typed text stay.
+	void setupFilter();
+	void applyQuery();
+	void clearQuery();
+	bool filterKey(QKeyEvent *e);
+	void keepMatching();
+	[[nodiscard]] int headerHeight() const; // Tabs and the filter box.
 	[[nodiscard]] float64 hoverValue(const LineId &id) const;
 	void setHovered(int index);
 	void startRipple(int index, QPoint position);
@@ -166,6 +175,12 @@ private:
 	QWidget * const _host; // The scroll area, the tabs stay at its top.
 	Ui::RpWidget *_tabs = nullptr;
 	int _tabsHeight = 0; // Zero while there are no tabs.
+	Ui::RpWidget *_filterBar = nullptr;
+	Ui::InputField *_filter = nullptr;
+	Ui::CrossButton *_cancelFilter = nullptr;
+	QObject *_filterInput = nullptr;
+	QString _preedit; // The syllable still being composed.
+	QString _query;
 	bool _unreadTab = false;
 	Line _tabCounts;
 	FilterId _filterId = 0;

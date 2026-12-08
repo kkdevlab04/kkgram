@@ -32,6 +32,7 @@
 #include "main/main_session.h"
 #include "lang/lang_keys.h"
 #include "main/main_session_settings.h"
+#include "mainwindow.h"
 #include "menu/menu_mark_as_read.h"
 #include "settings.h"
 #include "ui/effects/animation_value.h"
@@ -41,6 +42,8 @@
 #include "ui/painter.h"
 #include "ui/text/text_utilities.h"
 #include "ui/toast/toast.h"
+#include "ui/widgets/buttons.h"
+#include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/popup_menu.h"
 #include "window/window_peer_menu.h"
@@ -54,8 +57,12 @@
 #include <QtGui/QContextMenuEvent>
 #include <QtGui/QKeyEvent>
 #include <QtGui/QCursor>
+#include <QtGui/QGuiApplication>
+#include <QtGui/QInputMethod>
+#include <QtGui/QInputMethodEvent>
 #include <QtGui/QMouseEvent>
 #include <QtWidgets/QApplication>
+#include <QtWidgets/QTextEdit>
 
 #include <algorithm>
 #include <array>
@@ -92,6 +99,10 @@ constexpr auto kDraftWidth = 18;
 	return Scaled(kRowHeight
 		+ 2 * HistoryView::TextZoom()
 		+ HistoryView::RowSpacing());
+}
+
+[[nodiscard]] int FilterHeight() {
+	return st::dialogsFilter.heightMin + Scaled(8);
 }
 
 [[nodiscard]] int BadgeHeight() {
@@ -329,12 +340,14 @@ TreeWidget::TreeWidget(
 			const auto mouse = static_cast<QMouseEvent*>(e.get());
 			const auto unread = (mouse->pos().x() >= _tabs->width() / 2);
 			if (mouse->button() == Qt::LeftButton) {
+				clearQuery(); // A tab shows its whole list.
 				setUnreadTab(unread);
 			} else if (mouse->button() == Qt::RightButton) {
 				openTabsMenu(unread, mouse->globalPos());
 			}
 		}
 	}, lifetime());
+	setupFilter();
 	HistoryView::TypographyChanges(
 	) | rpl::on_next([=] {
 		rebuild();
@@ -372,6 +385,141 @@ TreeWidget::TreeWidget(
 }
 
 TreeWidget::~TreeWidget() = default;
+
+void TreeWidget::setupFilter() {
+	_filterBar = Ui::CreateChild<Ui::RpWidget>(_host);
+	_filterBar->paintRequest() | rpl::on_next([=] {
+		QPainter(_filterBar).fillRect(_filterBar->rect(), st::dialogsBg);
+	}, lifetime());
+	_filter = Ui::CreateChild<Ui::InputField>(
+		_filterBar,
+		st::dialogsFilter,
+		rpl::single(u"목록에서 거르기"_q));
+	_cancelFilter = Ui::CreateChild<Ui::CrossButton>(
+		_filterBar,
+		st::dialogsCancelSearch);
+	_cancelFilter->setClickedCallback([=] {
+		clearQuery();
+		_filter->setFocus();
+	});
+	_filterInput = _filter->rawTextEdit().get();
+	_filterInput->installEventFilter(this);
+	_filter->changes() | rpl::on_next([=] {
+		crl::on_main(this, [=] { applyQuery(); });
+	}, lifetime());
+}
+
+void TreeWidget::applyQuery() {
+	auto text = _filter->getLastText();
+	if (!_preedit.isEmpty()) {
+		// Korean is searched while its last syllable is still composed.
+		const auto at = _filter->rawTextEdit()->textCursor().position();
+		text.insert(std::clamp(at, 0, int(text.size())), _preedit);
+	}
+	_cancelFilter->toggle(!text.isEmpty(), anim::type::normal);
+	const auto query = text.trimmed();
+	if (query == _query) {
+		return;
+	}
+	_query = query;
+	_slide.stop();
+	_selectedId = LineId();
+	rebuild();
+	if (!_query.isEmpty()) {
+		// Enter opens the first match.
+		for (auto i = 0; i != int(_lines.size()); ++i) {
+			if (_lines[i].kind != Kind::Section && !_lines[i].expandable) {
+				setSelected(i);
+				break;
+			}
+		}
+	}
+	_glide.stop();
+	_scrollRequests.fire(-QWIDGETSIZE_MAX);
+}
+
+void TreeWidget::clearQuery() {
+	if (_filter->rawTextEdit()->hasFocus()) {
+		QGuiApplication::inputMethod()->reset();
+	}
+	_preedit.clear();
+	_filter->clear();
+	applyQuery();
+}
+
+bool TreeWidget::filterKey(QKeyEvent *e) {
+	switch (e->key()) {
+	case Qt::Key_Escape:
+		if (_filter->getLastText().isEmpty()) {
+			_controller->widget()->setInnerFocus();
+		} else {
+			clearQuery();
+		}
+		return true;
+	case Qt::Key_Up:
+	case Qt::Key_Down: {
+		moveSelection((e->key() == Qt::Key_Down) ? 1 : -1);
+		const auto rect = selectedRect();
+		const auto visible = visibleRegion().boundingRect();
+		if (!rect.isNull() && rect.top() < visible.top()) {
+			_scrollRequests.fire(rect.top() - visible.top());
+		} else if (!rect.isNull() && rect.bottom() > visible.bottom()) {
+			_scrollRequests.fire(rect.bottom() - visible.bottom());
+		}
+		return true;
+	}
+	case Qt::Key_Return:
+	case Qt::Key_Enter:
+		if (!_query.isEmpty()
+			&& _selected >= 0
+			&& _lines[_selected].kind != Kind::Section
+			&& !_lines[_selected].expandable) {
+			openLine(_selected);
+			clearQuery();
+		}
+		return true;
+	default:
+		return false;
+	}
+}
+
+// A chat stays with all its topics, or with just the topics that match.
+void TreeWidget::keepMatching() {
+	const auto matches = [&](const Line &line) {
+		return line.text.contains(_query, Qt::CaseInsensitive);
+	};
+	auto result = std::vector<Line>();
+	auto headers = std::vector<Line>(); // Waiting for a row to stay.
+	const auto count = int(_lines.size());
+	for (auto i = 0; i != count;) {
+		const auto &line = _lines[i++];
+		if (line.kind == Kind::Section) {
+			while (!headers.empty() && headers.back().depth >= line.depth) {
+				headers.pop_back();
+			}
+			headers.push_back(line);
+			continue;
+		}
+		const auto whole = matches(line);
+		auto topics = std::vector<Line>();
+		for (; i != count && _lines[i].kind == Kind::Topic; ++i) {
+			if (whole || matches(_lines[i])) {
+				topics.push_back(_lines[i]);
+			}
+		}
+		if (whole || !topics.empty()) {
+			result.insert(end(result), begin(headers), end(headers));
+			headers.clear();
+			result.push_back(line);
+			result.insert(end(result), begin(topics), end(topics));
+		}
+	}
+	_lines = std::move(result);
+}
+
+int TreeWidget::headerHeight() const {
+	return _tabsHeight + FilterHeight();
+}
 
 TreeWidget::LineId TreeWidget::IdOf(const Line &line) {
 	return { line.filterId, line.key, line.thread.get() };
@@ -687,6 +835,9 @@ bool TreeWidget::showsOnlyUnread(FilterId filterId) const {
 }
 
 void TreeWidget::toggleCollapsed(QString key) {
+	if (!_query.isEmpty()) {
+		return; // Everything is unfolded while filtering.
+	}
 	if (_collapsed.contains(key)) {
 		_collapsed.removeAll(key);
 	} else {
@@ -794,7 +945,8 @@ void TreeWidget::updateTopicDrop(QPoint position) {
 	if (!dragged
 		|| index < 0
 		|| !visibleRegion().contains(position)
-		|| showsOnlyUnread(_dragFrom)) { // Hidden topics would lose their place.
+		|| !_query.isEmpty() // Hidden topics would lose their place.
+		|| showsOnlyUnread(_dragFrom)) {
 		return;
 	}
 	// Only a sibling of the same forum can take the dropped topic.
@@ -861,7 +1013,9 @@ void TreeWidget::rebuild() {
 	}
 	_unreadFolder = unreadFolder;
 	const auto tabbed = !_filterId && unreadFolder;
-	_unreadTab = tabbed && isCollapsed(kUnreadTabKey);
+	const auto filtering = !_query.isEmpty();
+	// Typed text is looked for in everything, not only in unread chats.
+	_unreadTab = tabbed && !filtering && isCollapsed(kUnreadTabKey);
 	_shownFilterId = _unreadTab ? unreadFolder : _filterId;
 	_tabsHeight = tabbed ? (RowHeight() + Scaled(10)) : 0;
 
@@ -875,6 +1029,10 @@ void TreeWidget::rebuild() {
 				folders.push_back(filter.id());
 			}
 		}
+		// "All chats" goes last and keeps only what no folder holds.
+		std::stable_partition(begin(folders), end(folders), [](FilterId id) {
+			return id != 0;
+		});
 	}
 	_tabCounts = Line();
 	if (tabbed) {
@@ -908,7 +1066,7 @@ void TreeWidget::rebuild() {
 		if (peer->isForum()) {
 			line.key = ExpandKey(filterId, peer->id);
 			line.expandable = true;
-			line.expanded = isCollapsed(line.key);
+			line.expanded = filtering || isCollapsed(line.key);
 		}
 		line.iconKey = u"c:%1"_q.arg(peer->id.value);
 		target.push_back(line);
@@ -1000,7 +1158,7 @@ void TreeWidget::rebuild() {
 			return;
 		}
 		const auto key = SectionKey(filterId, kind);
-		const auto collapsed = isCollapsed(key);
+		const auto collapsed = !filtering && isCollapsed(key);
 		_lines.push_back({
 			.kind = Kind::Section,
 			.depth = 1,
@@ -1016,7 +1174,11 @@ void TreeWidget::rebuild() {
 		}
 	};
 
+	auto placed = std::set<PeerId>(); // Chats some folder already shows.
 	for (const auto filterId : folders) {
+		const auto leftovers = !filterId
+			&& !_shownFilterId
+			&& (folders.size() > 1);
 		const auto folderTitle = [&] {
 			for (const auto &filter : filters.list()) {
 				if (filter.id() == filterId) {
@@ -1031,12 +1193,14 @@ void TreeWidget::rebuild() {
 		const auto folderKey = SectionKey(filterId, "f");
 		// A folder opened from its tab shows its chats right away, no header.
 		const auto header = int(_lines.size());
-		const auto folderCollapsed = !_shownFilterId && isCollapsed(folderKey);
+		const auto folderCollapsed = !_shownFilterId
+			&& !filtering
+			&& isCollapsed(folderKey);
 		if (!_shownFilterId) {
 			_lines.push_back({
 				.kind = Kind::Section,
 				.depth = 0,
-				.text = folderTitle,
+				.text = leftovers ? u"그 외 대화"_q : folderTitle,
 				.key = folderKey,
 				.filterId = filterId,
 				.expandable = true,
@@ -1055,12 +1219,21 @@ void TreeWidget::rebuild() {
 		for (const auto row : rows) {
 			if (const auto history = row->key().entry()->asHistory()) {
 				const auto bot = history->peer->isBot();
-				if (!isBotFolder
-					|| !bot
-					|| !ranges::contains(_ownBots, history->peer->id)) {
-					addChat(history, filterId, bot ? bots : chats);
+				if ((leftovers && placed.contains(history->peer->id))
+					|| (isBotFolder
+						&& bot
+						&& ranges::contains(_ownBots, history->peer->id))) {
+					continue;
 				}
+				if (filterId) {
+					placed.emplace(history->peer->id);
+				}
+				addChat(history, filterId, bot ? bots : chats);
 			}
+		}
+		if (leftovers && chats.empty() && bots.empty()) {
+			_lines.erase(begin(_lines) + header, end(_lines));
+			continue;
 		}
 		for (const auto &line : chats) {
 			_lines.push_back(line);
@@ -1072,6 +1245,7 @@ void TreeWidget::rebuild() {
 				const auto history = data.history(id);
 				const auto user = history->peer->asUser();
 				if (!user || !user->isInaccessible()) { // Deleted ones go.
+					placed.emplace(id);
 					addChat(history, filterId, own);
 				}
 			}
@@ -1098,7 +1272,7 @@ void TreeWidget::rebuild() {
 	if (!_shownFilterId
 		&& archive
 		&& !archive->chatsList()->indexed()->empty()) {
-		const auto expanded = isCollapsed(kArchiveKey);
+		const auto expanded = filtering || isCollapsed(kArchiveKey);
 		auto archived = std::vector<Line>();
 		for (const auto row : archive->chatsList()->indexed()->all()) {
 			if (const auto history = row->key().entry()->asHistory()) {
@@ -1121,11 +1295,14 @@ void TreeWidget::rebuild() {
 			}
 		}
 	}
-	auto bottom = _tabsHeight;
+	if (filtering) {
+		keepMatching();
+	}
+	auto bottom = headerHeight();
 	for (auto &line : _lines) {
 		if (line.kind == Kind::Section
 			&& !line.depth
-			&& bottom > _tabsHeight) {
+			&& bottom > headerHeight()) {
 			bottom += Scaled(kSectionGap);
 		}
 		line.top = bottom;
@@ -1149,6 +1326,15 @@ void TreeWidget::rebuild() {
 	_tabs->setGeometry(0, 0, width(), _tabsHeight);
 	_tabs->raise();
 	_tabs->update();
+	const auto skip = Scaled(kTabsSkip);
+	_filterBar->setGeometry(0, _tabsHeight, width(), FilterHeight());
+	_filter->setGeometry(
+		skip,
+		Scaled(4),
+		std::max(width() - 2 * skip, 0),
+		st::dialogsFilter.heightMin);
+	_cancelFilter->moveToRight(skip, Scaled(4));
+	_filterBar->raise();
 	update();
 }
 
@@ -1355,9 +1541,9 @@ QRect TreeWidget::selectedRect() const {
 		// Taller upwards, so scrolling to it does not leave it under the tabs.
 		: QRect(
 			0,
-			_lines[_selected].top - _tabsHeight,
+			_lines[_selected].top - headerHeight(),
 			width(),
-			RowHeight() + _tabsHeight);
+			RowHeight() + headerHeight());
 }
 
 void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
@@ -1477,8 +1663,8 @@ int TreeWidget::indentDepth(const Line &line) const {
 
 int TreeWidget::lineIndexAt(QPoint position) const {
 	const auto y = position.y();
-	if (_tabsHeight && mapTo(_host, position).y() < _tabsHeight) {
-		return -1; // Nothing is dropped on a row hidden under the tabs.
+	if (mapTo(_host, position).y() < headerHeight()) {
+		return -1; // Nothing is dropped on a row hidden under the header.
 	}
 	auto i = std::upper_bound(begin(_lines), end(_lines), y, [](
 			int value,
@@ -1537,7 +1723,7 @@ void TreeWidget::updateAutoScroll(QPoint position) {
 	const auto visible = visibleRegion().boundingRect();
 	_scrollDirection = (position.x() < 0 || position.x() >= width())
 		? 0
-		: (position.y() < visible.top() + RowHeight())
+		: (position.y() < visible.top() + headerHeight() + RowHeight() / 2)
 		? -1
 		: (position.y() > visible.bottom() - RowHeight())
 		? 1
@@ -1575,6 +1761,15 @@ bool TreeWidget::eventFilter(QObject *object, QEvent *e) {
 		}
 		e->accept(); // An accepted override still delivers the key press.
 		return true;
+	}
+	if (object == _filterInput) {
+		if (type == QEvent::InputMethod) {
+			_preedit = static_cast<QInputMethodEvent*>(e)->preeditString();
+			crl::on_main(this, [=] { applyQuery(); });
+		} else if (type == QEvent::KeyPress
+			&& filterKey(static_cast<QKeyEvent*>(e))) {
+			return true;
+		}
 	}
 	return Ui::RpWidget::eventFilter(object, e);
 }
@@ -1694,13 +1889,15 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 	auto p = Painter(this);
 	const auto clip = e->rect();
 	p.fillRect(clip, st::dialogsBg);
-	if (_unreadTab && _lines.empty()) {
+	if (_lines.empty() && (_unreadTab || !_query.isEmpty())) {
 		p.setFont(Zoomed(st::dialogsTextFont));
 		p.setPen(st::dialogsTextFg);
 		p.drawText(
-			QRect(0, _tabsHeight, width(), 2 * RowHeight()),
+			QRect(0, headerHeight(), width(), 2 * RowHeight()),
 			Qt::AlignCenter,
-			u"안 읽은 대화가 없어요"_q);
+			(_unreadTab
+				? u"안 읽은 대화가 없어요"_q
+				: u"맞는 방이 없어요"_q));
 	}
 	if (_glide.animating() && _selected >= 0) {
 		// On its way the highlight is under every row, not part of one.
