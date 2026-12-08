@@ -200,7 +200,45 @@ private:
 
 };
 
-// Never drawn or stored: the key goes from the BotFather chat to the clipboard.
+// The room's own IDs as a bot has to be given them.
+class IdRow final : public Ui::AbstractButton {
+public:
+	IdRow(
+		QWidget *parent,
+		not_null<Window::SessionController*> window,
+		const QString &label,
+		const QString &value)
+	: AbstractButton(parent)
+	, _text(label + ' ' + value) {
+		setAccessibleName(_text);
+		resize(parent->width(), st::normalFont->height + 2 * kSkip);
+		setClickedCallback([=] {
+			QGuiApplication::clipboard()->setText(value);
+			window->showToast(u"복사했어요: "_q + value);
+		});
+	}
+
+protected:
+	void paintEvent(QPaintEvent *e) override {
+		auto p = Painter(this);
+		p.fillRect(e->rect(), isOver() ? st::windowBgOver : st::windowBg);
+		p.setFont(st::normalFont);
+		p.setPen(st::windowFg);
+		p.drawText(
+			kPadding,
+			kSkip + st::normalFont->ascent,
+			st::normalFont->elided(_text, width() - 2 * kPadding));
+	}
+
+private:
+	static constexpr auto kSkip = 5;
+	static constexpr auto kPadding = 16;
+
+	const QString _text;
+
+};
+
+// Shown on screen by request, but never written to disk or to the log.
 class BotKeyRow final : public Ui::AbstractButton {
 public:
 	BotKeyRow(
@@ -211,33 +249,49 @@ public:
 	, _window(window)
 	, _id(QString::number(peerToUser(bot->id).bare)) {
 		setAccessibleName(u"API 키 복사"_q);
-		resize(parent->width(), st::normalFont->height + 2 * kSkip);
-		setClickedCallback([=] { copyKey(); });
+		resize(parent->width(), 3 * st::normalFont->height + 2 * kSkip);
+		setClickedCallback([=] {
+			if (_key.isEmpty()) {
+				requestKey();
+				return;
+			}
+			copySecret(_key);
+			_window->showToast(u"API 키를 복사했어요. 남에게 보내지 마세요."_q);
+		});
+		requestKey();
 	}
 
 protected:
 	void paintEvent(QPaintEvent *e) override {
 		auto p = Painter(this);
 		p.fillRect(e->rect(), isOver() ? st::windowBgOver : st::windowBg);
+		const auto line = st::normalFont->height;
+		const auto available = width() - 2 * kPadding;
 		p.setFont(st::normalFont);
 		p.setPen(st::windowActiveTextFg);
+		p.drawText(kPadding, kSkip + st::normalFont->ascent, u"API 키"_q);
+		p.setPen(st::windowSubTextFg);
 		p.drawText(
-			kPadding,
-			kSkip + st::normalFont->ascent,
-			st::normalFont->elided(
-				u"API 키 ••••••••  누르면 복사"_q,
-				width() - 2 * kPadding));
+			QRect(kPadding, kSkip + line, available, 2 * line),
+			Qt::TextWrapAnywhere,
+			_key.isEmpty() ? _status : _key);
 	}
 
 private:
-	void copyKey() {
+	void setStatus(const QString &status) {
+		_status = status;
+		update();
+	}
+
+	void requestKey() {
 		const auto session = &_window->session();
 		const auto father = session->data().userLoaded(
 			UserId(BareId(93372553)));
 		if (!father) {
-			_window->showToast(u"BotFather 대화를 한 번 연 뒤 눌러 주세요."_q);
+			setStatus(u"BotFather 대화를 연 뒤 눌러 주세요."_q);
 			return;
 		}
+		setStatus(u"불러오는 중…"_q);
 		session->api().request(MTPmessages_Search(
 			MTP_flags(MTPmessages_Search::Flags()),
 			father->input(),
@@ -256,15 +310,10 @@ private:
 			MTP_int(0),
 			MTP_long(0)
 		)).done(crl::guard(this, [=](const MTPmessages_Messages &result) {
-			const auto key = findKey(result);
-			if (key.isEmpty()) {
-				_window->showToast(u"BotFather 대화에서 키를 못 찾았어요."_q);
-				return;
-			}
-			copySecret(key);
-			_window->showToast(u"API 키를 복사했어요. 남에게 보내지 마세요."_q);
+			_key = findKey(result);
+			setStatus(u"BotFather 대화에서 키를 못 찾았어요."_q);
 		})).fail(crl::guard(this, [=] {
-			_window->showToast(u"API 키를 가져오지 못했어요."_q);
+			setStatus(u"가져오지 못했어요. 눌러서 다시."_q);
 		})).send();
 	}
 
@@ -308,6 +357,8 @@ private:
 
 	const not_null<Window::SessionController*> _window;
 	const QString _id;
+	QString _key;
+	QString _status;
 
 };
 
@@ -315,7 +366,8 @@ private:
 [[nodiscard]] Ui::VerticalBlocks::Part MakeBotsPart(
 		not_null<QWidget*> parent,
 		not_null<Window::SessionController*> window,
-		not_null<PeerData*> peer) {
+		not_null<PeerData*> peer,
+		MsgId topicRootId) {
 	auto wrap = object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
 		parent,
 		object_ptr<Ui::VerticalLayout>(parent));
@@ -354,10 +406,27 @@ private:
 		while (inner->count()) {
 			delete inner->widgetAt(0);
 		}
+		if (!peer->isUser()) {
+			const auto chatId = peer->isChat()
+				? -int64(peerToChat(peer->id).bare)
+				: -(1'000'000'000'000LL + int64(peerToChannel(peer->id).bare));
+			inner->add(object_ptr<IdRow>(
+				inner,
+				window,
+				u"채팅 ID"_q,
+				QString::number(chatId)));
+			if (topicRootId) {
+				inner->add(object_ptr<IdRow>(
+					inner,
+					window,
+					u"토픽 ID"_q,
+					QString::number(topicRootId.bare)));
+			}
+		}
 		if (!bots.empty()) {
 			Ui::AddSubsectionTitle(inner, rpl::single(peer->isUser()
-				? u"봇 ID (누르면 복사)"_q
-				: u"이 방의 봇 %1 (누르면 ID 복사)"_q.arg(bots.size())));
+				? u"봇 (누르면 복사)"_q
+				: u"이 방의 봇 %1 (누르면 복사)"_q.arg(bots.size())));
 			for (const auto &bot : bots) {
 				inner->add(object_ptr<BotRow>(inner, window, bot));
 				if (bot->botInfo && bot->botInfo->canEditInformation) {
@@ -366,7 +435,7 @@ private:
 			}
 		}
 		inner->resizeToWidth(inner->width());
-		raw->toggle(!bots.empty(), anim::type::instant);
+		raw->toggle(inner->count() > 0, anim::type::instant);
 	}, raw->lifetime());
 
 	if (const auto group = peer->asMegagroup()) {
@@ -523,7 +592,8 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 		blocks.add(MakeBotsPart(
 			result.data(),
 			_controller->parentController(),
-			_peer));
+			_peer,
+			_topic ? _topic->rootId() : MsgId()));
 	}
 
 	const auto thirdColumn = (_controller->wrap() == Wrap::Side);
