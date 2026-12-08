@@ -1,0 +1,106 @@
+#pragma once
+
+#include "history/view/history_view_text_zoom.h"
+#include "data/data_peer_id.h"
+#include "dialogs/dialogs_common.h"
+#include "styles/style_dialogs.h"
+
+namespace Dialogs::Tree {
+
+// Plain pixel values, passed through Scaled() to follow the interface scale.
+constexpr auto kRowHeight = 30;
+constexpr auto kIndent = 14;
+constexpr auto kPadding = 12;
+constexpr auto kToggleWidth = 14;
+constexpr auto kBadgeHeight = 15;
+constexpr auto kIconWidth = 22;
+constexpr auto kPillSkip = 6;
+constexpr auto kPillRadius = 7;
+constexpr auto kSectionGap = 10;
+constexpr auto kTabsSkip = 8;
+inline const auto kUnreadTabKey = u"t:unread"_q;
+inline const auto kArchiveKey = u"a:archive"_q; // Present while unfolded.
+inline const auto kPinAllKey = u"p:all"_q;
+inline const auto kPinUnreadKey = u"p:unread"_q;
+constexpr auto kHoverDuration = crl::time(150);
+constexpr auto kSlideDuration = crl::time(220);
+constexpr auto kAutoScrollInterval = crl::time(30);
+constexpr auto kBotFatherId = BareId(93372553);
+constexpr auto kDraftWidth = 18;
+constexpr auto kTopicCellWidth = 56; // The narrowest topic column.
+constexpr auto kTopicRightMargin = 24; // Free space after the columns.
+constexpr auto kRowSixths = 6; // A topic takes a third or a half.
+
+[[nodiscard]] inline int Scaled(int value) {
+	return style::ConvertScale(value);
+}
+
+[[nodiscard]] inline int RowHeight() {
+	return Scaled(kRowHeight
+		+ 2 * HistoryView::TextZoom()
+		+ HistoryView::RowSpacing());
+}
+
+[[nodiscard]] inline int FilterHeight() {
+	return st::dialogsTreeFilter.heightMin + Scaled(8);
+}
+
+[[nodiscard]] inline int BadgeHeight() {
+	return Scaled(kBadgeHeight + HistoryView::TextZoom());
+}
+
+[[nodiscard]] inline style::font Zoomed(const style::font &font) {
+	const auto zoom = HistoryView::TextZoom();
+	return zoom
+		? style::font(
+			font->size() + Scaled(zoom),
+			font->flags(),
+			font->family())
+		: font;
+}
+
+[[nodiscard]] inline style::font BadgeFont() {
+	const auto font = Zoomed(st::dialogsUnreadFont);
+	return style::font(
+		font->size() - Scaled(2),
+		font->flags(),
+		font->family());
+}
+
+// Width of a badge with the gap before it, nothing without a label.
+[[nodiscard]] inline int BadgeSpace(const QString &label) {
+	return label.isEmpty()
+		? 0
+		: Scaled(3) + std::max(
+			BadgeHeight(),
+			BadgeFont()->width(label) + BadgeHeight() / 2);
+}
+
+// Profile photo of a chat row, or the emoji picked instead of it.
+[[nodiscard]] inline int AvatarSize() {
+	// Follows the text size only, row spacing just moves rows apart.
+	return Scaled(kRowHeight - 8 + 2 * HistoryView::TextZoom());
+}
+
+// How far the text size step stretches pictures of a fixed pixel size.
+[[nodiscard]] inline float64 IconScale() {
+	return AvatarSize() / float64(Scaled(kRowHeight - 8));
+}
+
+[[nodiscard]] inline int AvatarLeft(int nameLeft) {
+	return nameLeft - Scaled(6) - AvatarSize();
+}
+
+[[nodiscard]] inline QString ExpandKey(FilterId filterId, PeerId peerId) {
+	return u"x:%1:%2"_q.arg(filterId).arg(peerId.value);
+}
+
+[[nodiscard]] inline QString OrderPrefix(PeerId peerId) {
+	return u"r:%1="_q.arg(peerId.value);
+}
+
+[[nodiscard]] inline QString SectionKey(FilterId filterId, const char *kind) {
+	return u"%1:%2"_q.arg(kind).arg(filterId);
+}
+
+} // namespace Dialogs::Tree
