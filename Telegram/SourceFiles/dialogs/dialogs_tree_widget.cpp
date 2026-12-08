@@ -90,7 +90,8 @@ constexpr auto kSlideDuration = crl::time(220);
 constexpr auto kAutoScrollInterval = crl::time(30);
 constexpr auto kBotFatherId = BareId(93372553);
 constexpr auto kDraftWidth = 18;
-constexpr auto kTopicCellWidth = 60; // The narrowest topic column.
+constexpr auto kTopicCellWidth = 56; // The narrowest topic column.
+constexpr auto kTopicRightMargin = 24; // Free space after the columns.
 constexpr auto kTopicColumns = 3;
 
 [[nodiscard]] int Scaled(int value) {
@@ -566,7 +567,9 @@ void TreeWidget::placeLines() {
 			- st::defaultForumTopicIcon.size
 			- 2;
 		const auto left = AvatarLeft(nameLeft) - Scaled(4);
-		const auto available = std::max(width() - Scaled(2) - left, 1);
+		const auto available = std::max(
+			width() - Scaled(kTopicRightMargin) - left,
+			1);
 		const auto columns = std::clamp(
 			available / Scaled(kTopicCellWidth + 4 * HistoryView::TextZoom()),
 			1,
