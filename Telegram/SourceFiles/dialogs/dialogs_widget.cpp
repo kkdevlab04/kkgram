@@ -1555,8 +1555,10 @@ void Widget::showAccountSwitchMenu() {
 		if (!session) {
 			continue;
 		}
+		const auto unread = session->data().unreadBadge(); // F-012
 		_accountMenu->addAction(
-			session->user()->name(),
+			(session->user()->name()
+				+ (unread ? u"  (%1)"_q.arg(unread) : QString())),
 			[=] { domain->activate(account); });
 	}
 	if (domain->accounts().size() < domain->maxAccounts()) {
@@ -1654,6 +1656,39 @@ void Widget::setupFolderTree(not_null<Window::SessionController*> controller) {
 	) | rpl::on_next([=] {
 		_tree->rebuild();
 		updateTree();
+	}, lifetime());
+	// Chat switching keys follow the tree while it is the list shown.
+	Shortcuts::Requests(
+	) | rpl::filter([=] {
+		return isActiveWindow()
+			&& !_childList
+			&& !_treeScroll->isHidden()
+			&& !controller->isLayerShown()
+			&& !controller->window().locked();
+	}) | rpl::on_next([=](not_null<Shortcuts::Request*> request) {
+		using Command = Shortcuts::Command;
+		const auto add = [&](
+				Command command,
+				int delta,
+				bool unread,
+				bool edge) {
+			// Above the priority of the hidden flat list.
+			request->check(command, 1) && request->handle([=] {
+				if (_tree->jump(delta, unread, edge)) {
+					const auto rect = _tree->selectedRect();
+					if (!rect.isNull()) {
+						_treeScroll->scrollToY(rect.top(), rect.bottom());
+					}
+				}
+				return true;
+			});
+		};
+		add(Command::ChatPrevious, -1, false, false);
+		add(Command::ChatNext, 1, false, false);
+		add(Command::ChatFirst, 1, false, true);
+		add(Command::ChatLast, -1, false, true);
+		add(Command::ChatPreviousUnread, -1, true, false);
+		add(Command::ChatNextUnread, 1, true, false);
 	}, lifetime());
 	updateTree();
 }

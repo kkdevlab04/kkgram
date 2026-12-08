@@ -9,6 +9,7 @@
 #include "dialogs/dialogs_common.h"
 #include "ui/effects/animations.h"
 #include "ui/rp_widget.h"
+#include "ui/widgets/menu/menu_add_action_callback.h"
 #include "ui/userpic_view.h"
 
 #include <QtCore/QString>
@@ -63,6 +64,9 @@ public:
 	[[nodiscard]] Data::Thread *updateFromParentDrag(QPoint globalPosition);
 	void dragLeft();
 	void chooseByDrag(); // The drag rested on a row.
+
+	// Opens the row after (or before) the open chat, as the list is seen.
+	bool jump(int delta, bool unreadOnly, bool fromEdge = false);
 
 protected:
 	void paintEvent(QPaintEvent *e) override;
@@ -125,6 +129,17 @@ private:
 	// Where the highlight is now, while it moves to the selected row.
 	[[nodiscard]] int glideTop() const;
 	void openLine(int index);
+	[[nodiscard]] int lineOf(const Data::Thread *thread) const;
+	void selectActive(); // The highlight follows the open chat.
+	// "Mark as read" for a folder, the archive or all chats.
+	void addMarkReadAction(
+		FilterId filterId,
+		bool archive,
+		const Ui::Menu::MenuCallback &addAction);
+	void offerMoveUndo(
+		not_null<History*> history,
+		FilterId added,
+		FilterId removed);
 	void saveState();
 	void requestOwnBots();
 	void moveToFolder(
@@ -184,6 +199,9 @@ private:
 	QPoint _pressPosition;
 	bool _dragging = false;
 	base::unique_qptr<Ui::PopupMenu> _menu;
+	LineId _menuId; // The row whose menu is open.
+	base::weak_ptr<Data::Thread> _active; // The open chat or topic.
+	FilterId _unreadFolder = 0;
 };
 
 } // namespace Dialogs

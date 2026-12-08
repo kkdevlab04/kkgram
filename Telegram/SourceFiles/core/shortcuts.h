@@ -35,6 +35,8 @@ enum class Command {
 	ChatNext,
 	ChatFirst,
 	ChatLast,
+	ChatNextUnread,
+	ChatPreviousUnread,
 	ChatSelf,
 	ChatPinned1,
 	ChatPinned2,

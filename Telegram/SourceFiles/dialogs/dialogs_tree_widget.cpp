@@ -8,6 +8,8 @@
 #include "boxes/peers/edit_contact_box.h"
 #include "boxes/peers/edit_forum_topic_box.h"
 #include "boxes/premium_limits_box.h"
+#include "chat_helpers/compose/compose_show.h"
+#include "data/data_drafts.h"
 #include "data/data_changes.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
@@ -30,15 +32,19 @@
 #include "main/main_session.h"
 #include "lang/lang_keys.h"
 #include "main/main_session_settings.h"
+#include "menu/menu_mark_as_read.h"
 #include "settings.h"
 #include "ui/effects/animation_value.h"
 #include "ui/effects/ripple_animation.h"
 #include "ui/empty_userpic.h"
 #include "ui/layers/generic_box.h"
 #include "ui/painter.h"
+#include "ui/text/text_utilities.h"
+#include "ui/toast/toast.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/popup_menu.h"
 #include "window/window_peer_menu.h"
+#include "window/window_separate_id.h"
 #include "window/window_session_controller.h"
 #include "styles/style_chat.h" // popupMenuExpandedSeparator
 #include "styles/style_dialogs.h"
@@ -75,6 +81,8 @@ const auto kPinUnreadKey = u"p:unread"_q;
 constexpr auto kHoverDuration = crl::time(150);
 constexpr auto kSlideDuration = crl::time(220);
 constexpr auto kAutoScrollInterval = crl::time(30);
+constexpr auto kBotFatherId = BareId(93372553);
+constexpr auto kDraftWidth = 18;
 
 [[nodiscard]] int Scaled(int value) {
 	return style::ConvertScale(value);
@@ -264,6 +272,14 @@ void SaveViewOptions() {
 	ViewOptionsStream().fire({});
 }
 
+// Something typed there and not sent yet.
+[[nodiscard]] bool HasDraft(not_null<Data::Thread*> thread) {
+	const auto history = thread->owningHistory();
+	const auto rootId = thread->topicRootId();
+	return !Data::DraftIsNull(history->cloudDraft(rootId, PeerId()))
+		|| !Data::DraftIsNull(history->localDraft(rootId, PeerId()));
+}
+
 } // namespace
 
 bool FolderTabsShown() {
@@ -325,6 +341,22 @@ TreeWidget::TreeWidget(
 	}, lifetime());
 	rebuild();
 	requestOwnBots();
+	_controller->activeChatEntryValue(
+	) | rpl::on_next([=](const RowDescriptor &row) {
+		const auto thread = row.key.thread();
+		const auto was = _active.get();
+		if (thread == was) {
+			return;
+		}
+		// A bot may have just been created there.
+		const auto left = was ? was->asHistory() : nullptr;
+		if (left && left->peer->id == peerFromUser(UserId(kBotFatherId))) {
+			requestOwnBots();
+		}
+		_active = base::make_weak(thread);
+		rebuild(); // The unread tab keeps the opened topic.
+		selectActive();
+	}, lifetime());
 	_autoScroll.setCallback([=] {
 		_scrollRequests.fire(_scrollDirection * (RowHeight() / 3));
 		updateDrag(mapFromGlobal(QCursor::pos()));
@@ -426,11 +458,13 @@ void TreeWidget::moveToFolder(
 		}
 		return limit.reached;
 	};
+	auto added = FilterId(0);
 	if (validator.canAdd(to)) {
 		if (limitReached(to, true)) {
 			return;
 		}
 		validator.add(to);
+		added = to;
 	}
 	// Never take the chat out of its folder unless the new one really has it.
 	const auto contains = [&](FilterId id) {
@@ -438,14 +472,71 @@ void TreeWidget::moveToFolder(
 		const auto i = ranges::find(list, id, &Data::ChatFilter::id);
 		return (i != end(list)) && i->contains(history);
 	};
-	if (!contains(to) || !from || !contains(from)) {
+	if (!contains(to)) {
 		return;
-	} else if (!validator.canRemove(from)) {
-		_controller->showToast(
-			u"원래 폴더에서는 뺄 수 없어 새 폴더에 추가만 했습니다."_q);
-	} else if (!limitReached(from, false)) {
-		validator.remove(from);
 	}
+	auto removed = FilterId(0);
+	if (from && contains(from)) {
+		if (!validator.canRemove(from)) {
+			_controller->showToast(
+				u"원래 폴더에서는 뺄 수 없어 새 폴더에 추가만 했습니다."_q);
+			return;
+		} else if (!limitReached(from, false)) {
+			validator.remove(from);
+			removed = from;
+		}
+	}
+	if (added || removed) {
+		offerMoveUndo(history, added, removed);
+	}
+}
+
+void TreeWidget::offerMoveUndo(
+		not_null<History*> history,
+		FilterId added,
+		FilterId removed) {
+	const auto &list = _controller->session().data().chatsFilters().list();
+	const auto i = ranges::find(
+		list,
+		added ? added : removed,
+		&Data::ChatFilter::id);
+	if (i == end(list)) {
+		return;
+	}
+	const auto title = i->title().text.text;
+	const auto done = !added
+		? u"'%1' 폴더에서 뺐어요. "_q
+		: removed
+		? u"'%1' 폴더로 옮겼어요. "_q
+		: u"'%1' 폴더에 넣었어요. "_q;
+	const auto toast = std::make_shared<base::weak_ptr<Ui::Toast::Instance>>();
+	const auto undo = [=] {
+		const auto validator = ChooseFilterValidator(history);
+		if (removed && validator.canAdd(removed)) {
+			validator.add(removed);
+		}
+		if (added && validator.canRemove(added)) {
+			validator.remove(added);
+		}
+	};
+	auto text = tr::marked(done.arg(title));
+	text.append(tr::link(tr::semibold(u"되돌리기"_q)));
+	*toast = _controller->showToast({
+		.text = std::move(text),
+		.filter = crl::guard(this, [=](
+				const ClickHandlerPtr &,
+				Qt::MouseButton button) {
+			const auto strong = toast->get();
+			if (button != Qt::LeftButton || !strong) {
+				return false;
+			}
+			strong->hideAnimated();
+			*toast = nullptr;
+			undo();
+			return true;
+		}),
+		.duration = 6 * crl::time(1000),
+	});
 }
 
 void TreeWidget::setFilter(FilterId filterId) {
@@ -501,6 +592,9 @@ void TreeWidget::openTabsMenu(bool unread, QPoint globalPosition) {
 		pinned ? u"고정 해제"_q : u"기본 탭으로 고정"_q,
 		[=] { pinTab(unread, !pinned); },
 		pinned ? &st::menuIconUnpin : &st::menuIconPin);
+	if (unread && _unreadFolder) {
+		addMarkReadAction(_unreadFolder, false, addAction);
+	}
 	_menu->popup(globalPosition);
 }
 
@@ -599,6 +693,9 @@ void TreeWidget::toggleCollapsed(QString key) {
 		_collapsed.push_back(key);
 	}
 	saveState();
+	if (key.startsWith(u"m:"_q)) {
+		requestOwnBots();
+	}
 	rebuildSliding(key);
 }
 
@@ -762,6 +859,7 @@ void TreeWidget::rebuild() {
 			unreadFolder = filter.id();
 		}
 	}
+	_unreadFolder = unreadFolder;
 	const auto tabbed = !_filterId && unreadFolder;
 	_unreadTab = tabbed && isCollapsed(kUnreadTabKey);
 	_shownFilterId = _unreadTab ? unreadFolder : _filterId;
@@ -849,7 +947,7 @@ void TreeWidget::rebuild() {
 					|| state.unread
 					|| state.unreadCounter
 					|| state.mention
-					|| IdOf(row) == _selectedId) {
+					|| topic == _active.get()) {
 					target.push_back(std::move(row));
 				}
 			}
@@ -1039,6 +1137,10 @@ void TreeWidget::rebuild() {
 		: -1;
 	if (_selected < 0) {
 		_glide.stop();
+		_selected = lineOf(_active.get());
+		if (_selected >= 0) {
+			_selectedId = IdOf(_lines[_selected]);
+		}
 	}
 	// Fill the whole scroll viewport, so the empty space below rows is not black.
 	const auto viewport = parentWidget() ? parentWidget()->height() : 0;
@@ -1091,6 +1193,118 @@ void TreeWidget::setSelected(int index) {
 			anim::easeOutCubic);
 	}
 	update();
+}
+
+int TreeWidget::lineOf(const Data::Thread *thread) const {
+	for (auto i = 0; thread && i != int(_lines.size()); ++i) {
+		if (_lines[i].kind != Kind::Section
+			&& _lines[i].thread.get() == thread) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+void TreeWidget::selectActive() {
+	const auto thread = _active.get();
+	if (thread
+		&& _selected >= 0
+		&& _lines[_selected].thread.get() == thread) {
+		return; // The same chat may sit in several folders.
+	}
+	const auto index = lineOf(thread);
+	if (index >= 0) {
+		setSelected(index);
+	} else {
+		_selected = -1;
+		_selectedId = LineId();
+		_glide.stop();
+		update();
+	}
+}
+
+bool TreeWidget::jump(int delta, bool unreadOnly, bool fromEdge) {
+	const auto current = _active.get();
+	auto index = fromEdge
+		? ((delta > 0) ? -1 : int(_lines.size()))
+		: (_selected >= 0 && _lines[_selected].thread.get() == current)
+		? _selected
+		: lineOf(current);
+	if (index < 0) {
+		// Nothing open: start before the first row, or after the last one.
+		index = (delta > 0) ? -1 : int(_lines.size());
+	}
+	auto wrapped = false;
+	while (true) {
+		index += delta;
+		if (index < 0 || index >= int(_lines.size())) {
+			// Only the search for unread goes around the ends.
+			if (!unreadOnly || std::exchange(wrapped, true)) {
+				return false;
+			}
+			index = (delta > 0) ? -1 : int(_lines.size());
+			continue;
+		}
+		const auto &line = _lines[index];
+		const auto thread = line.thread.get();
+		if (!thread || line.kind == Kind::Section) {
+			continue;
+		} else if (unreadOnly
+			&& !line.mention
+			&& !line.unread
+			&& !line.quiet) {
+			continue;
+		} else if (line.expandable) {
+			if (unreadOnly && !line.expanded) {
+				// Unfold the forum and look through its topics.
+				const auto was = int(_lines.size());
+				toggleCollapsed(line.key);
+				if (delta < 0) {
+					index += int(_lines.size()) - was + 1;
+				}
+			}
+			continue;
+		} else if (thread == current && !fromEdge) {
+			continue;
+		}
+		setSelected(index);
+		_controller->showThread(
+			not_null(thread),
+			ShowAtUnreadMsgId,
+			Window::SectionShow(Window::SectionShow::Way::ClearStack));
+		return true;
+	}
+}
+
+void TreeWidget::addMarkReadAction(
+		FilterId filterId,
+		bool archive,
+		const Ui::Menu::MenuCallback &addAction) {
+	using ListKind = MarkAsReadMenu::ChatListKind;
+	const auto session = &_controller->session();
+	if (archive) {
+		if (const auto folder = session->data().folderLoaded(
+				Data::Folder::kId)) {
+			MarkAsReadMenu::AddChatListAction(
+				_controller,
+				ListKind::Archive,
+				[=]() -> not_null<MainList*> { return folder->chatsList(); },
+				addAction);
+		}
+	} else if (filterId) {
+		MarkAsReadMenu::AddChatListAction(
+			_controller,
+			ListKind::Folder,
+			[=]() -> not_null<MainList*> {
+				return session->data().chatsFilters().chatsList(filterId);
+			},
+			addAction);
+	} else {
+		MarkAsReadMenu::AddAllChatsAction(
+			session,
+			_controller->uiShow(),
+			addAction);
+	}
 }
 
 void TreeWidget::openLine(int index) {
@@ -1152,31 +1366,38 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 	if (index < 0) {
 		return;
 	}
-	// A folder header renames its folder, "all chats" has no name to change.
-	const auto folder = (_lines[index].kind == Kind::Section
-		&& !_lines[index].depth)
-		? _lines[index].filterId
-		: FilterId(0);
-	if (!folder
+	// A folder header renames its folder or marks everything in it as read.
+	const auto header = (_lines[index].kind == Kind::Section)
+		&& !_lines[index].depth;
+	if (!header
 		&& (_lines[index].kind == Kind::Section || !_lines[index].thread)) {
 		return;
 	}
-	setSelected(index);
 
 	_menu = nullptr;
 	_menu = base::make_unique_q<Ui::PopupMenu>(
 		this,
 		st::popupMenuExpandedSeparator);
+	// The row is marked while its menu is open, the open chat stays marked.
+	_menuId = IdOf(_lines[index]);
+	_menu->setDestroyedCallback(crl::guard(this, [=] { update(); }));
+	update();
 	const auto addAction = Ui::Menu::CreateAddActionCallback(_menu);
 	const auto pos = fromMouse
 		? e->globalPos()
 		: mapToGlobal(QPoint(width() / 2, _lines[index].top + RowHeight()));
-	if (folder) {
-		const auto controller = _controller;
-		addAction(u"이름 바꾸기"_q, [=] {
-			EditExistingFilter(controller, folder);
-		}, &st::menuIconEdit);
-		_menu->popup(pos);
+	if (header) {
+		const auto folder = _lines[index].filterId;
+		if (folder) {
+			const auto controller = _controller;
+			addAction(u"이름 바꾸기"_q, [=] {
+				EditExistingFilter(controller, folder);
+			}, &st::menuIconEdit);
+		}
+		addMarkReadAction(folder, _lines[index].key == kArchiveKey, addAction);
+		if (!_menu->empty()) {
+			_menu->popup(pos);
+		}
 		return;
 	}
 	const auto thread = _lines[index].thread.get();
@@ -1229,12 +1450,22 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 			}, &st::menuIconRestore);
 		}
 	}
+	// Pinning belongs to the folder the row sits in, if that folder has it.
+	const auto pinFolder = [&] {
+		const auto history = thread->asHistory();
+		const auto id = _lines[index].filterId;
+		const auto &list = _controller->session().data().chatsFilters().list();
+		const auto i = ranges::find(list, id, &Data::ChatFilter::id);
+		return (history && id && i != end(list) && i->contains(history))
+			? id
+			: FilterId(0);
+	}();
 	Window::FillDialogsEntryMenu(
 		_controller,
 		Dialogs::EntryState{
 			.key = Dialogs::Key(not_null(_lines[index].thread.get())),
 			.section = Dialogs::EntryState::Section::ContextMenu,
-			.filterId = _filterId,
+			.filterId = pinFolder,
 		},
 		addAction);
 	_menu->popup(pos);
@@ -1431,15 +1662,20 @@ void TreeWidget::mouseReleaseEvent(QMouseEvent *e) {
 	const auto pressed = std::exchange(_dragTopic, {});
 	const auto target = std::exchange(_dropTopic, {});
 	stopDragging();
+	const auto window = !dragged && (e->modifiers() & Qt::ControlModifier);
 	if (const auto thread = pressed.get()) {
 		const auto over = target.get();
-		if (!dragged) {
+		if (window) {
+			_controller->showInNewWindow(Window::SeparateId(not_null(thread)));
+		} else if (!dragged) {
 			_controller->showThread(not_null(thread));
 		} else if (over) {
 			moveTopic(thread->asTopic(), over->asTopic(), _dropAfter);
 		}
 	} else if (!history) {
 		return;
+	} else if (window) {
+		_controller->showInNewWindow(history->peer);
 	} else if (!dragged && history->peer->isForum()) {
 		// A forum unfolds in place; its topics are what gets opened.
 		toggleCollapsed(ExpandKey(_dragFrom, history->peer->id));
@@ -1447,6 +1683,9 @@ void TreeWidget::mouseReleaseEvent(QMouseEvent *e) {
 		_controller->showThread(history);
 	} else if (to) {
 		moveToFolder(history, _dragFrom, to);
+	}
+	if (dragged || window) {
+		selectActive(); // The press marked a row that was not opened.
 	}
 	update();
 }
@@ -1517,7 +1756,9 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 	// once the gliding highlight has mostly arrived.
 	const auto highlighted = selected && (line.kind != Kind::Section);
 	const auto active = highlighted && (_glide.value(1.) >= 0.5);
-	const auto hover = hoverValue(id);
+	const auto hover = (_menu && !_menu->isHidden() && id == _menuId)
+		? 1.
+		: hoverValue(id);
 	const auto opacity = p.opacity();
 	auto hq = PainterHighQualityEnabler(p);
 
@@ -1633,8 +1874,10 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			p.drawRoundedRect(pill.adjusted(1, 1, -1, -1), radius, radius);
 		}
 		const auto icon = iconOf(line.key);
-		// An empty icon slot shows its "+" only under the mouse.
-		p.setOpacity(icon.isEmpty() ? (opacity * hover) : opacity);
+		// An empty icon slot shows its "+" only under the mouse,
+		// and only folder headers take an icon.
+		const auto plus = line.key.startsWith(u"f:"_q) ? hover : 0.;
+		p.setOpacity(icon.isEmpty() ? (opacity * plus) : opacity);
 		p.setFont(Zoomed(st::semiboldFont));
 		p.setPen(icon.isEmpty() ? st::dialogsTextFg : nameFg);
 		p.drawText(
@@ -1729,16 +1972,30 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			toggleFg->c);
 	}
 
+	const auto draft = thread
+		&& !line.expandable
+		&& thread != _active.get()
+		&& HasDraft(thread);
+	const auto nameRight = width()
+		- Scaled(kPadding)
+		- (line.expandable ? Scaled(kToggleWidth) + 4 : 0)
+		- (draft ? Scaled(kDraftWidth) : 0);
 	p.setPen(nameFg);
 	drawName(
 		(line.unread > 0 || line.quiet > 0)
 			? Zoomed(st::semiboldFont)
 			: Zoomed(st::dialogsTextFont),
 		nameLeft,
-		width()
-			- Scaled(kPadding)
-			- (line.expandable ? Scaled(kToggleWidth) + 4 : 0),
+		nameRight,
 		1.);
+	if (draft) {
+		p.setFont(Zoomed(st::dialogsTextFont));
+		p.setPen(nameFg);
+		p.drawText(
+			QRect(nameRight, top, Scaled(kDraftWidth), RowHeight()),
+			Qt::AlignCenter,
+			u"✏️"_q);
+	}
 
 	if (_dragging
 		&& _dropTopic

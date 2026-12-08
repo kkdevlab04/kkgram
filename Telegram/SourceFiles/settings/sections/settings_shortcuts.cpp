@@ -73,6 +73,8 @@ struct Labeled {
 		{ C::ChatNext, tr::lng_shortcuts_chat_next() },
 		{ C::ChatFirst, tr::lng_shortcuts_chat_first() },
 		{ C::ChatLast, tr::lng_shortcuts_chat_last() },
+		{ C::ChatNextUnread, rpl::single(u"다음 안 읽은 대화"_q) },
+		{ C::ChatPreviousUnread, rpl::single(u"이전 안 읽은 대화"_q) },
 		{ C::ChatSelf, tr::lng_shortcuts_chat_self() },
 		separator,
 		{ C::ChatPinned1, pinned(1) },

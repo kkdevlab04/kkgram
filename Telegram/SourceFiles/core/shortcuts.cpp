@@ -54,6 +54,8 @@ const auto AutoRepeatCommands = base::flat_set<Command>{
 	Command::ChatNext,
 	Command::ChatFirst,
 	Command::ChatLast,
+	Command::ChatNextUnread,
+	Command::ChatPreviousUnread,
 };
 
 const auto MediaCommands = base::flat_set<Command>{
@@ -94,6 +96,8 @@ const auto CommandByName = base::flat_map<QString, Command>{
 	{ u"next_chat"_q                     , Command::ChatNext },
 	{ u"first_chat"_q                    , Command::ChatFirst },
 	{ u"last_chat"_q                     , Command::ChatLast },
+	{ u"next_unread_chat"_q              , Command::ChatNextUnread },
+	{ u"previous_unread_chat"_q          , Command::ChatPreviousUnread },
 	{ u"self_chat"_q                     , Command::ChatSelf },
 	{ u"pinned_chat1"_q                  , Command::ChatPinned1 },
 	{ u"pinned_chat2"_q                  , Command::ChatPinned2 },
@@ -547,6 +551,9 @@ void Manager::fillDefaults() {
 
 	set(u"ctrl+alt+home"_q           , Command::ChatFirst);
 	set(u"ctrl+alt+end"_q            , Command::ChatLast);
+
+	set(u"alt+shift+down"_q          , Command::ChatNextUnread);
+	set(u"alt+shift+up"_q            , Command::ChatPreviousUnread);
 
 	set(u"f5"_q                      , Command::SupportReloadTemplates);
 	set(u"ctrl+delete"_q             , Command::SupportToggleMuted);

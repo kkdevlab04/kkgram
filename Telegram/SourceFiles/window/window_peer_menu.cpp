@@ -312,6 +312,7 @@ private:
 	void addToggleMuteSubmenu(bool addSeparator);
 	void addSupportInfo();
 	void addInfo();
+	void addCopyChatId();
 	void addPostStory();
 	void addStoryDrafts();
 	void addStoryArchive();
@@ -616,6 +617,27 @@ void Filler::addSupportInfo() {
 	_addAction("Edit support info", [=] {
 		user->session().supportHelper().editInfo(controller, user);
 	}, &st::menuIconEdit);
+}
+
+// The values a bot needs to write there: chat_id and, in a topic, its thread.
+void Filler::addCopyChatId() {
+	if (!_peer || !(_peer->isChat() || _peer->isChannel())) {
+		return;
+	}
+	const auto chatId = _peer->isChat()
+		? -qint64(peerToChat(_peer->id).bare)
+		: -1000000000000LL - qint64(peerToChannel(_peer->id).bare);
+	// The General topic is written to without a thread id.
+	const auto topic = (_topic && !_topic->isGeneral()) ? _topic : nullptr;
+	const auto value = topic
+		? u"chat_id=%1 message_thread_id=%2"_q.arg(chatId).arg(
+			topic->rootId().bare)
+		: QString::number(chatId);
+	const auto show = _controller->uiShow();
+	_addAction(topic ? u"방·토픽 ID 복사"_q : u"방 ID 복사"_q, [=] {
+		QGuiApplication::clipboard()->setText(value);
+		show->showToast(u"복사했어요: "_q + value);
+	}, &st::menuIconCopy);
 }
 
 void Filler::addInfo() {
@@ -1937,6 +1959,7 @@ void Filler::addVideoChat() {
 
 void Filler::fillContextMenuActions() {
 	AddCopyBotIdAction(_controller->uiShow(), _peer, _addAction);
+	addCopyChatId();
 	const auto history = _request.key.history();
 	const auto channel = history ? history->peer->asChannel() : nullptr;
 	if (channel && !channel->amIn() && !history->inChatList()) {
