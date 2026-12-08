@@ -352,7 +352,7 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			Qt::AlignLeft | Qt::AlignVCenter,
 			name);
 		if (!taken) {
-			return;
+			return left + font->width(name);
 		}
 		const auto was = p.opacity();
 		p.setOpacity(was * badges);
@@ -370,8 +370,9 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			loudLabel,
 			st::attentionButtonFg->c,
 			st::dialogsUnreadFg->c);
-		PaintBadge(p, x, top, RowHeight(), quietLabel, faintBg, faintFg);
+		x = PaintBadge(p, x, top, RowHeight(), quietLabel, faintBg, faintFg);
 		p.setOpacity(was);
+		return x;
 	};
 
 	const auto left = Scaled(kPadding) + indentDepth(line) * Scaled(kIndent);
@@ -498,7 +499,7 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		- (line.expandable ? Scaled(kToggleWidth) + 4 : 0)
 		- (draft ? Scaled(kDraftWidth) : 0);
 	p.setPen(nameFg);
-	drawName(
+	const auto nameEnd = drawName(
 		(line.unread > 0 || line.quiet > 0)
 			? Zoomed(st::semiboldFont)
 			: Zoomed(st::dialogsTextFont),
@@ -509,7 +510,11 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		p.setFont(Zoomed(st::dialogsTextFont));
 		p.setPen(nameFg);
 		p.drawText(
-			QRect(nameRight, top, Scaled(kDraftWidth), RowHeight()),
+			QRect(
+				std::min(int(nameEnd), nameRight),
+				top,
+				Scaled(kDraftWidth),
+				RowHeight()),
 			Qt::AlignCenter,
 			u"✏️"_q);
 	}
