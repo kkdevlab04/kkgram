@@ -107,7 +107,7 @@ void TreeWidget::placeLines() {
 		const auto needed = Scaled(4)
 			+ AvatarSize()
 			+ Scaled(3)
-			+ Zoomed(font)->width(line.text)
+			+ Zoomed(font)->width(TopicLabel(line.text))
 			+ BadgeSpace(loud)
 			+ BadgeSpace(quiet)
 			+ Scaled(1);

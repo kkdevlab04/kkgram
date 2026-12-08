@@ -344,7 +344,7 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			? (BadgeSpace(loudLabel) + BadgeSpace(quietLabel))
 			: 0;
 		const auto name = font->elided(
-			line.text,
+			(line.kind == Kind::Topic) ? TopicLabel(line.text) : line.text,
 			std::max(right - left - taken, 0));
 		p.setFont(font);
 		p.drawText(

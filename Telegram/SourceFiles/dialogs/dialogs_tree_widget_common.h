@@ -30,6 +30,7 @@ constexpr auto kDraftWidth = 18;
 constexpr auto kTopicCellWidth = 56; // The narrowest topic column.
 constexpr auto kTopicRightMargin = 24; // Free space after the columns.
 constexpr auto kRowSixths = 6; // A topic takes a third or a half.
+constexpr auto kTopicNameLength = 6;
 
 [[nodiscard]] inline int Scaled(int value) {
 	return style::ConvertScale(value);
@@ -89,6 +90,16 @@ constexpr auto kRowSixths = 6; // A topic takes a third or a half.
 
 [[nodiscard]] inline int AvatarLeft(int nameLeft) {
 	return nameLeft - Scaled(6) - AvatarSize();
+}
+
+// A topic cell drops the spaces and keeps the first characters only.
+[[nodiscard]] inline QString TopicLabel(const QString &title) {
+	const auto joined = title.simplified().remove(QChar(' '));
+	auto end = 0;
+	for (auto i = 0; i != kTopicNameLength && end < joined.size(); ++i) {
+		end += joined.at(end).isHighSurrogate() ? 2 : 1;
+	}
+	return joined.left(end);
 }
 
 [[nodiscard]] inline QString ExpandKey(FilterId filterId, PeerId peerId) {
