@@ -251,4 +251,13 @@ private:
 
 };
 
+// shortcut: 포탈 샷링크·소재 링크 번호를 박았다, 방이 늘면 토픽별 설정으로.
+[[nodiscard]] inline bool ForcesSmallLinkPreview(
+		PeerId peerId,
+		MsgId topicRootId) {
+	constexpr auto kPortal = ChannelId(4343765447);
+	return peerId == peerFromChannel(kPortal)
+		&& (topicRootId == 10312 || topicRootId == 7650);
+}
+
 } // namespace Data

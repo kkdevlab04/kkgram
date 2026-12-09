@@ -4829,6 +4829,10 @@ void ApiWrap::sendMessage(
 		? replyTo->topicRootId()
 		: Data::ForumTopic::kGeneralId;
 	const auto topic = peer->forumTopicFor(topicRootId);
+	if (Data::ForcesSmallLinkPreview(peer->id, topicRootId)) {
+		message.webPage.forceSmallMedia = true;
+		message.webPage.forceLargeMedia = false;
+	}
 	const auto ephemeral = _session->ephemeralMessages().wouldSend(message);
 	if (!ephemeral
 		&& !(topic ? Data::CanSendTexts(topic) : Data::CanSendTexts(peer))) {

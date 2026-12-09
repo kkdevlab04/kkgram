@@ -16,6 +16,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/components/sponsored_messages.h"
 #include "data/data_file_click_handler.h"
 #include "data/data_photo_media.h"
+#include "data/data_forum_topic.h"
 #include "data/data_session.h"
 #include "data/data_web_page.h"
 #include "history/view/media/history_view_media_common.h"
@@ -563,6 +564,11 @@ QSize WebPage::countOptimalSize() {
 		_asArticle = 1;
 	} else {
 		_asArticle = _data->computeDefaultSmallMedia();
+	}
+	if (Data::ForcesSmallLinkPreview(
+			history()->peer->id,
+			_parent->data()->topicRootId())) {
+		_asArticle = 1;
 	}
 	if (sponsored && sponsored->hasMedia) {
 		_asArticle = 0;
