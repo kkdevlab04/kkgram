@@ -1858,6 +1858,10 @@ int Element::repeatCount() const {
 	return _repeatCount;
 }
 
+bool Element::isHiddenByRepeat() const {
+	return (_flags & Flag::HiddenByRepeat);
+}
+
 void Element::overrideMedia(std::unique_ptr<Media> media) {
 	Expects(!history()->owner().groups().find(data()));
 

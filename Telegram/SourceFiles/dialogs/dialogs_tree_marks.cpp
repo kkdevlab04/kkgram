@@ -209,6 +209,8 @@ QString Marks::fetched(not_null<Data::ForumTopic*> topic, Kind kind) {
 		auto waiting = std::vector<MsgId>();
 		auto alert = TimeId();
 		auto status = QString();
+		auto jobs = base::flat_set<QString>();
+		auto failed = 0;
 		const auto since = base::unixtime::now() - kWaitingFor;
 		result.match([](const MTPDmessages_messagesNotModified &) {
 		}, [&](const auto &data) {
@@ -236,8 +238,21 @@ QString Marks::fetched(not_null<Data::ForumTopic*> topic, Kind kind) {
 					}
 					continue;
 				} else if (kind == Kind::Status) {
-					if (status.isEmpty() && bot) {
-						status = StatusMark(qs(fields.vmessage()));
+					const auto text = bot ? qs(fields.vmessage()) : QString();
+					const auto mark = StatusMark(text);
+					if (mark.isEmpty()) {
+						continue;
+					}
+					auto job = text.section(QChar('\n'), 0, 0).mid(mark.size());
+					job.removeIf([](QChar ch) { return ch.isDigit(); });
+					if (jobs.emplace(job).second) { // Its newest word.
+						if (status.isEmpty()) {
+							status = mark;
+						}
+						if (mark == u"\u274C"_q
+							&& fields.vdate().v >= base::unixtime::now() - kDay) {
+							++failed;
+						}
 					}
 					continue;
 				}
@@ -263,6 +278,10 @@ QString Marks::fetched(not_null<Data::ForumTopic*> topic, Kind kind) {
 				}
 			}
 		});
+		if (failed) { // A later success of another job does not hide it.
+			status = u"\u274C"_q
+				+ ((failed > 1) ? QString::number(failed) : QString());
+		}
 		auto &entry = _fetched[key];
 		entry.request = 0;
 		entry.waiting = std::move(waiting);

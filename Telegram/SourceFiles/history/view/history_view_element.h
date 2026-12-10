@@ -521,6 +521,7 @@ public:
 	// A repeated notice folds into its newest copy, which shows the count.
 	void setRepeat(bool hidden, int count);
 	[[nodiscard]] int repeatCount() const;
+	[[nodiscard]] bool isHiddenByRepeat() const;
 
 	[[nodiscard]] bool isIsolatedEmoji() const {
 		return (_flags & Flag::SpecialOnlyEmoji)

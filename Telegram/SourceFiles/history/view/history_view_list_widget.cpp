@@ -1507,6 +1507,11 @@ bool ListWidget::showAtPositionNow(
 		Data::MessagePosition position,
 		const Window::SectionShow &params,
 		Fn<void(bool found)> done) {
+	if (const auto view = viewForItem(position.fullId)) {
+		if (view->isHiddenByRepeat()) {
+			toggleRepeats(position.fullId);
+		}
+	}
 	auto scrollTop = scrollTopForPosition(position);
 	if (!scrollTop.has_value()) {
 		return false;
@@ -2968,8 +2973,14 @@ void ListWidget::updateItemsGeometry() {
 	refreshAttachmentsFromTill(first, count);
 }
 
+void ListWidget::toggleRepeats(FullMsgId id) {
+	foldRepeats(id);
+	updateItemsGeometry();
+	updateSize();
+}
+
 // Notices alike but for their numbers are one: errors and good deploys.
-void ListWidget::foldRepeats() {
+void ListWidget::foldRepeats(FullMsgId toggled) {
 	const auto keyOf = [](not_null<Element*> view) {
 		const auto item = view->data();
 		const auto topic = item->topic();
@@ -2985,22 +2996,41 @@ void ListWidget::foldRepeats() {
 		result.removeIf([](QChar ch) { return ch.isDigit(); });
 		return result;
 	};
-	auto newest = (Element*)nullptr;
-	auto newestKey = QString();
-	auto count = 0;
+	auto group = std::vector<Element*>(); // Newest first.
+	auto groupKey = QString();
+	const auto apply = [&] {
+		const auto idOf = [](Element *view) {
+			return view->data()->fullId();
+		};
+		const auto opened = [&](Element *view) {
+			return _openRepeats.contains(idOf(view));
+		};
+		if (ranges::contains(group, toggled, idOf)) {
+			const auto was = ranges::any_of(group, opened);
+			for (const auto view : group) {
+				if (was) {
+					_openRepeats.remove(idOf(view));
+				} else {
+					_openRepeats.emplace(idOf(view));
+				}
+			}
+		}
+		const auto open = ranges::any_of(group, opened);
+		for (auto i = 0, count = int(group.size()); i != count; ++i) {
+			group[i]->setRepeat(i && !open, i ? 0 : count);
+		}
+		group.clear();
+	};
 	for (auto i = int(_items.size()); i != 0;) {
 		const auto view = _items[--i];
-		const auto key = keyOf(view);
-		if (newest && !key.isEmpty() && key == newestKey) {
-			view->setRepeat(true, 0);
-			newest->setRepeat(false, ++count);
-		} else {
-			newest = view;
-			newestKey = key;
-			count = 1;
-			view->setRepeat(false, count);
+		auto key = keyOf(view);
+		if (key.isEmpty() || key != groupKey) {
+			apply();
 		}
+		group.push_back(view);
+		groupKey = std::move(key);
 	}
+	apply();
 }
 
 void ListWidget::updateSize() {

@@ -26,6 +26,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "history/view/reactions/history_view_reactions_button.h"
 #include "history/view/history_view_cursor_state.h"
 #include "history/view/history_view_group_call_bar.h" // UserpicInRow.
+#include "history/view/history_view_list_widget.h"
 #include "history/view/history_view_reply.h"
 #include "history/view/history_view_reply_button.h"
 #include "history/view/history_view_rich_quote.h"
@@ -1839,14 +1840,9 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 	const auto stm = context.messageStyle();
 	const auto bubble = drawBubble();
 
-	if (bubble && repeatCount() > 1) {
+	if (const auto badge = repeatBadge(g); !badge.isEmpty()) {
+		const auto height = badge.height();
 		const auto text = u"×%1"_q.arg(repeatCount());
-		const auto height = st::semiboldFont->height * 3 / 2;
-		const auto badge = QRect(
-			g.x() + g.width() + height / 3,
-			g.y() + g.height() - height,
-			st::semiboldFont->width(text) + height,
-			height);
 		auto hq = PainterHighQualityEnabler(p);
 		p.setPen(Qt::NoPen);
 		p.setBrush(context.st->msgServiceBg());
@@ -3994,6 +3990,36 @@ bool Message::hasFromPhoto() const {
 	Unexpected("Context in Message::hasFromPhoto.");
 }
 
+QRect Message::repeatBadge(QRect g) const {
+	if (repeatCount() < 2 || !drawBubble()) {
+		return QRect();
+	}
+	const auto text = u"×%1"_q.arg(repeatCount());
+	const auto height = st::semiboldFont->height * 3 / 2;
+	return QRect(
+		g.x() + g.width() + height / 3,
+		g.y() + g.height() - height,
+		st::semiboldFont->width(text) + height,
+		height);
+}
+
+ClickHandlerPtr Message::repeatLink() const {
+	if (!_repeatLink) {
+		const auto id = data()->fullId();
+		_repeatLink = std::make_shared<LambdaClickHandler>([=](
+				ClickContext context) {
+			const auto my = context.other.value<ClickHandlerContext>();
+			const auto delegate = my.elementDelegate
+				? my.elementDelegate()
+				: nullptr;
+			if (const auto list = dynamic_cast<ListWidget*>(delegate)) {
+				list->toggleRepeats(id);
+			}
+		});
+	}
+	return _repeatLink;
+}
+
 TextState Message::textState(
 		QPoint point,
 		StateRequest request) const {
@@ -4012,6 +4038,11 @@ TextState Message::textState(
 
 	auto g = countGeometry();
 	if (g.width() < 1 || isHidden()) {
+		return result;
+	}
+
+	if (repeatBadge(g).contains(point)) {
+		result.link = repeatLink();
 		return result;
 	}
 

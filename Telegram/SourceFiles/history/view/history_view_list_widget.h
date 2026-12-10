@@ -584,6 +584,7 @@ public:
 	void setAboutView(AboutView *view);
 	void aboutViewReplaced(const Element *was);
 	void updateSize();
+	void toggleRepeats(FullMsgId id);
 	void overrideChatMode(std::optional<ElementChatMode> mode);
 
 	// Accessibility.
@@ -791,7 +792,7 @@ private:
 	void checkMoveToOtherViewer();
 	void updateVisibleTopItem();
 	void updateItemsGeometry();
-	void foldRepeats();
+	void foldRepeats(FullMsgId toggled = FullMsgId());
 	[[nodiscard]] int collapseGapsTotal() const;
 	[[nodiscard]] AboutView *aboutView() const;
 	[[nodiscard]] int countBottomPadding() const;
@@ -1072,6 +1073,7 @@ private:
 
 	MessagesBar _bar;
 	FullMsgId _barItemId;
+	base::flat_set<FullMsgId> _openRepeats;
 	rpl::variable<QString> _barText;
 
 	MouseAction _mouseAction = MouseAction::None;

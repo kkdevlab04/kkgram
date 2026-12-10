@@ -315,6 +315,9 @@ public:
 	void requestRichPageRelayout(QRect articleRect);
 
 private:
+	[[nodiscard]] QRect repeatBadge(QRect g) const;
+	[[nodiscard]] ClickHandlerPtr repeatLink() const;
+
 	struct CommentsButton;
 	struct LinkRipple;
 	struct FromNameStatus;
@@ -548,6 +551,7 @@ private:
 
 	mutable std::unique_ptr<RightAction> _rightAction;
 	mutable ClickHandlerPtr _fastReplyLink;
+	mutable ClickHandlerPtr _repeatLink;
 	mutable std::unique_ptr<ViewButton> _viewButton;
 	std::unique_ptr<TopicButton> _topicButton;
 	mutable std::unique_ptr<LinkRipple> _linkRipple;
