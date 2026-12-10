@@ -1,8 +1,11 @@
 #pragma once
 
 #include "history/view/history_view_text_zoom.h"
+#include "data/data_drafts.h"
 #include "data/data_peer_id.h"
+#include "data/data_thread.h"
 #include "dialogs/dialogs_common.h"
+#include "history/history.h"
 #include "styles/style_dialogs.h"
 
 namespace Dialogs::Tree {
@@ -79,6 +82,14 @@ constexpr auto kTopicNameLength = 6;
 	return mark.isEmpty()
 		? 0
 		: BadgeFont()->width(mark) + Scaled(6);
+}
+
+// Something typed there and not sent yet.
+[[nodiscard]] inline bool HasDraft(not_null<Data::Thread*> thread) {
+	const auto history = thread->owningHistory();
+	const auto rootId = thread->topicRootId();
+	return !Data::DraftIsNull(history->cloudDraft(rootId, PeerId()))
+		|| !Data::DraftIsNull(history->localDraft(rootId, PeerId()));
 }
 
 // Profile photo of a chat row, or the emoji picked instead of it.

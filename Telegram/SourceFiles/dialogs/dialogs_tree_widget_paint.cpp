@@ -1,7 +1,6 @@
 #include "dialogs/dialogs_tree_widget.h"
 
 #include "dialogs/dialogs_tree_widget_common.h"
-#include "data/data_drafts.h"
 #include "data/data_forum_topic.h"
 #include "data/data_peer.h"
 #include "data/data_thread.h"
@@ -85,14 +84,6 @@ void PaintChevron(
 	p.rotate((open - 1.) * 90.);
 	p.drawPolyline(points.data(), int(points.size()));
 	p.restore();
-}
-
-// Something typed there and not sent yet.
-[[nodiscard]] bool HasDraft(not_null<Data::Thread*> thread) {
-	const auto history = thread->owningHistory();
-	const auto rootId = thread->topicRootId();
-	return !Data::DraftIsNull(history->cloudDraft(rootId, PeerId()))
-		|| !Data::DraftIsNull(history->localDraft(rootId, PeerId()));
 }
 
 } // namespace

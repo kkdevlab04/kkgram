@@ -110,6 +110,9 @@ void TreeWidget::placeLines() {
 			+ BadgeSpace(loud)
 			+ BadgeSpace(quiet)
 			+ MarkSpace(_marks.text(line.thread.get()))
+			+ ((line.thread && HasDraft(line.thread.get()))
+				? Scaled(kDraftWidth)
+				: 0)
 			+ Scaled(1);
 		const auto span = (thirds && needed <= int(2 * sixth)) ? 2 : 3;
 		if (used + span > kRowSixths) {
