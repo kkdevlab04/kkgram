@@ -5,7 +5,14 @@
 #include "dialogs/dialogs_common.h"
 #include "styles/style_dialogs.h"
 
+namespace Data {
+class Thread;
+} // namespace Data
+
 namespace Dialogs::Tree {
+
+// The mark the portal bot's last word starts with in a link topic, or empty.
+[[nodiscard]] QString PortalStatus(Data::Thread *thread);
 
 // Plain pixel values, passed through Scaled() to follow the interface scale.
 constexpr auto kRowHeight = 30;
@@ -17,11 +24,8 @@ constexpr auto kIconWidth = 22;
 constexpr auto kPillSkip = 6;
 constexpr auto kPillRadius = 7;
 constexpr auto kSectionGap = 10;
-constexpr auto kTabsSkip = 8;
-inline const auto kUnreadTabKey = u"t:unread"_q;
+constexpr auto kTabsSkip = 8; // Beside the filter.
 inline const auto kArchiveKey = u"a:archive"_q; // Present while unfolded.
-inline const auto kPinAllKey = u"p:all"_q;
-inline const auto kPinUnreadKey = u"p:unread"_q;
 constexpr auto kHoverDuration = crl::time(150);
 constexpr auto kSlideDuration = crl::time(220);
 constexpr auto kAutoScrollInterval = crl::time(30);

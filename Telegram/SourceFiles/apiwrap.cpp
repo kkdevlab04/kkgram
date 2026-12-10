@@ -4829,7 +4829,7 @@ void ApiWrap::sendMessage(
 		? replyTo->topicRootId()
 		: Data::ForumTopic::kGeneralId;
 	const auto topic = peer->forumTopicFor(topicRootId);
-	if (Data::ForcesSmallLinkPreview(peer->id, topicRootId)) {
+	if (Data::IsPortalLinkTopic(peer->id, topicRootId)) {
 		message.webPage.forceSmallMedia = true;
 		message.webPage.forceLargeMedia = false;
 	}

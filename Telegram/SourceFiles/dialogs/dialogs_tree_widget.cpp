@@ -11,6 +11,7 @@
 #include "data/data_thread.h"
 #include "data/data_user.h"
 #include "history/history.h"
+#include "history/history_item.h"
 #include "main/main_session.h"
 #include "main/main_session_settings.h"
 #include "settings.h"
@@ -123,30 +124,6 @@ TreeWidget::TreeWidget(
 , _host(parent) {
 	setMouseTracking(true);
 	_collapsed = _controller->session().settings().treeCollapsed();
-	if (isCollapsed(kPinUnreadKey) && !isCollapsed(kUnreadTabKey)) {
-		_collapsed.push_back(kUnreadTabKey);
-	} else if (isCollapsed(kPinAllKey)) {
-		_collapsed.removeAll(kUnreadTabKey);
-	}
-	_tabs = Ui::CreateChild<Ui::RpWidget>(_host);
-	_tabs->setContextMenuPolicy(Qt::PreventContextMenu);
-	_tabs->setCursor(style::cur_pointer);
-	_tabs->hide();
-	_tabs->paintRequest() | rpl::on_next([=] {
-		paintTabs();
-	}, lifetime());
-	_tabs->events() | rpl::on_next([=](not_null<QEvent*> e) {
-		if (e->type() == QEvent::MouseButtonPress) {
-			const auto mouse = static_cast<QMouseEvent*>(e.get());
-			const auto unread = (mouse->pos().x() >= _tabs->width() / 2);
-			if (mouse->button() == Qt::LeftButton) {
-				clearQuery(); // A tab shows its whole list.
-				setUnreadTab(unread);
-			} else if (mouse->button() == Qt::RightButton) {
-				openTabsMenu(unread, mouse->globalPos());
-			}
-		}
-	}, lifetime());
 	setupFilter();
 	HistoryView::TypographyChanges(
 	) | rpl::on_next([=] {
@@ -181,6 +158,17 @@ TreeWidget::TreeWidget(
 			Data::PeerUpdate::Flag::Photo) | rpl::to_empty
 	) | rpl::on_next([=] {
 		update();
+	}, lifetime());
+	// The portal bot edits its answer, and its mark takes room in the row.
+	_controller->session().changes().messageUpdates(
+		Data::MessageUpdate::Flag::Edited
+		| Data::MessageUpdate::Flag::NewAdded
+	) | rpl::filter([](const Data::MessageUpdate &update) {
+		return Data::IsPortalLinkTopic(
+			update.item->history()->peer->id,
+			update.item->topicRootId());
+	}) | rpl::on_next([=] {
+		crl::on_main(this, [=] { rebuild(); });
 	}, lifetime());
 }
 
@@ -248,7 +236,7 @@ void TreeWidget::clearQuery() {
 }
 
 int TreeWidget::headerHeight() const {
-	return _tabsHeight + FilterHeight();
+	return FilterHeight();
 }
 
 // The server knows which bots this account owns, with or without a chat.
@@ -276,51 +264,6 @@ void TreeWidget::setFilter(FilterId filterId) {
 
 bool TreeWidget::isCollapsed(const QString &key) const {
 	return _collapsed.contains(key);
-}
-
-void TreeWidget::setUnreadTab(bool shown) {
-	if (shown == isCollapsed(kUnreadTabKey)) {
-		return;
-	} else if (shown) {
-		_collapsed.push_back(kUnreadTabKey);
-	} else {
-		_collapsed.removeAll(kUnreadTabKey);
-	}
-	saveState();
-	_slide.stop();
-	_glide.stop();
-	rebuild();
-	_scrollRequests.fire(-QWIDGETSIZE_MAX); // Each tab starts at its top.
-}
-
-void TreeWidget::openTabsMenu(bool unread, QPoint globalPosition) {
-	const auto pinned = isCollapsed(unread ? kPinUnreadKey : kPinAllKey);
-	_menu = nullptr;
-	_menu = base::make_unique_q<Ui::PopupMenu>(
-		this,
-		st::popupMenuExpandedSeparator);
-	const auto addAction = Ui::Menu::CreateAddActionCallback(_menu);
-	addAction(
-		pinned ? u"고정 해제"_q : u"기본 탭으로 고정"_q,
-		[=] { pinTab(unread, !pinned); },
-		pinned ? &st::menuIconUnpin : &st::menuIconPin);
-	if (unread && _unreadFolder) {
-		addMarkReadAction(_unreadFolder, false, addAction);
-	}
-	_menu->popup(globalPosition);
-}
-
-void TreeWidget::pinTab(bool unread, bool pin) {
-	_collapsed.removeAll(kPinAllKey);
-	_collapsed.removeAll(kPinUnreadKey);
-	if (pin) {
-		_collapsed.push_back(unread ? kPinUnreadKey : kPinAllKey);
-	}
-	saveState();
-	if (pin) {
-		setUnreadTab(unread);
-	}
-	_tabs->update();
 }
 
 void TreeWidget::toggleCollapsed(QString key) {

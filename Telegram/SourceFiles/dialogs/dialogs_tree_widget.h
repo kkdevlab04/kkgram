@@ -115,13 +115,7 @@ private:
 	void placeLines();
 	// Adds what waits unread in a chat, or in all topics of a forum.
 	static void AddCounts(Line &to, not_null<History*> history);
-	// "All" / "Unread" above the rows, for accounts with such a folder.
-	void setUnreadTab(bool shown);
-	void paintTabs();
-	// A pinned tab is the one shown when the app starts.
-	void openTabsMenu(bool unread, QPoint globalPosition);
-	void pinTab(bool unread, bool pin);
-	// The box under the tabs: only rows with the typed text stay.
+	// The box above the rows: only rows with the typed text stay.
 	void setupFilter();
 	void applyQuery();
 	void clearQuery();
@@ -181,19 +175,14 @@ private:
 		bool after);
 
 	const not_null<Window::SessionController*> _controller;
-	QWidget * const _host; // The scroll area, the tabs stay at its top.
-	Ui::RpWidget *_tabs = nullptr;
-	int _tabsHeight = 0; // Zero while there are no tabs.
+	QWidget * const _host; // The scroll area, the filter stays at its top.
 	Ui::RpWidget *_filterBar = nullptr;
 	Ui::InputField *_filter = nullptr;
 	Ui::CrossButton *_cancelFilter = nullptr;
 	QObject *_filterInput = nullptr;
 	QString _preedit; // The syllable still being composed.
 	QString _query;
-	bool _unreadTab = false;
-	Line _tabCounts;
 	FilterId _filterId = 0;
-	FilterId _shownFilterId = 0; // The one folder whose chats fill the list.
 	std::vector<Line> _lines;
 	QStringList _collapsed;
 	LineId _hovered;
@@ -225,7 +214,6 @@ private:
 	base::unique_qptr<Ui::PopupMenu> _menu;
 	LineId _menuId; // The row whose menu is open.
 	base::weak_ptr<Data::Thread> _active; // The open chat or topic.
-	FilterId _unreadFolder = 0;
 };
 
 } // namespace Dialogs

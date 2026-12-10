@@ -565,7 +565,7 @@ QSize WebPage::countOptimalSize() {
 	} else {
 		_asArticle = _data->computeDefaultSmallMedia();
 	}
-	if (Data::ForcesSmallLinkPreview(
+	if (Data::IsPortalLinkTopic(
 			history()->peer->id,
 			_parent->data()->topicRootId())) {
 		_asArticle = 1;

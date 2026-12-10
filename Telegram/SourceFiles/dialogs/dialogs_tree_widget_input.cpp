@@ -1,6 +1,8 @@
 #include "dialogs/dialogs_tree_widget.h"
 
 #include "dialogs/dialogs_tree_widget_common.h"
+#include "apiwrap.h"
+#include "api/api_common.h"
 #include "boxes/choose_filter_box.h"
 #include "boxes/filters/edit_filter_box.h"
 #include "boxes/peers/edit_contact_box.h"
@@ -10,6 +12,7 @@
 #include "data/data_channel.h"
 #include "data/data_chat.h"
 #include "data/data_chat_filters.h"
+#include "data/data_chat_participant_status.h"
 #include "data/data_folder.h"
 #include "data/data_forum.h"
 #include "data/data_forum_topic.h"
@@ -38,7 +41,11 @@
 #include "styles/style_dialogs.h"
 #include "styles/style_menu_icons.h"
 
+#include <QtCore/QRegularExpression>
+#include <QtCore/QUrl>
+#include <QtGui/QClipboard>
 #include <QtGui/QContextMenuEvent>
+#include <QtGui/QGuiApplication>
 #include <QtGui/QKeyEvent>
 #include <QtGui/QMouseEvent>
 #include <QtWidgets/QApplication>
@@ -445,13 +452,6 @@ bool TreeWidget::processKey(QKeyEvent *e) {
 		return false;
 	}
 	switch (e->key()) {
-	case Qt::Key_Left:
-	case Qt::Key_Right:
-		if (!_tabsHeight) {
-			return false;
-		}
-		setUnreadTab(e->key() == Qt::Key_Right);
-		return true;
 	case Qt::Key_Down:
 		moveSelection(1);
 		return true;
@@ -524,6 +524,31 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 		return;
 	}
 	const auto thread = _lines[index].thread.get();
+	// A copied link goes to the portal without opening its topic.
+	if (const auto topic = thread->asTopic()
+		; topic && Data::IsPortalLinkTopic(
+			topic->history()->peer->id,
+			topic->rootId())
+		&& Data::CanSendTexts(topic)) {
+		const auto link = QRegularExpression(u"https?://\\S+"_q).match(
+			QGuiApplication::clipboard()->text()).captured();
+		if (!link.isEmpty()) {
+			const auto weak = base::make_weak(topic);
+			const auto controller = _controller;
+			addAction(u"복사한 링크 보내기 · "_q + QUrl(link).host(), [=] {
+				const auto strong = weak.get();
+				if (!strong) {
+					return;
+				}
+				auto message = Api::MessageToSend(Api::SendAction(strong));
+				message.action.clearDraft = false; // Keep what is typed.
+				message.textWithTags = { link };
+				strong->session().api().sendMessage(std::move(message));
+				controller->showToast(
+					strong->title() + u"에 링크를 보냈어"_q);
+			}, &st::menuIconSend);
+		}
+	}
 	if (const auto history = thread->asHistory()
 		; history && history->peer->isForum()
 			&& !history->peer->isBot()

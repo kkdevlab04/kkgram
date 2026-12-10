@@ -16,6 +16,7 @@
 #include "dialogs/dialogs_main_list.h"
 #include "dialogs/dialogs_row.h"
 #include "history/history.h"
+#include "history/history_item.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "ui/widgets/buttons.h"
@@ -26,6 +27,37 @@
 #include <algorithm>
 
 namespace Dialogs {
+namespace Tree {
+
+QString PortalStatus(Data::Thread *thread) {
+	const auto topic = thread ? thread->asTopic() : nullptr;
+	if (!topic
+		|| !Data::IsPortalLinkTopic(
+			topic->history()->peer->id,
+			topic->rootId())) {
+		return QString();
+	}
+	const auto item = topic->lastMessage();
+	const auto user = item ? item->from()->asUser() : nullptr;
+	if (!user || !user->isBot()) {
+		return QString();
+	}
+	const auto &text = item->originalText().text;
+	for (const auto &mark : {
+		u"✅"_q,
+		u"📥"_q,
+		u"⏳"_q,
+		u"⚠"_q,
+		u"❌"_q,
+	}) {
+		if (text.startsWith(mark)) {
+			return mark;
+		}
+	}
+	return QString();
+}
+
+} // namespace Tree
 
 using namespace Tree;
 
@@ -110,6 +142,9 @@ void TreeWidget::placeLines() {
 			+ Zoomed(font)->width(TopicLabel(line.text))
 			+ BadgeSpace(loud)
 			+ BadgeSpace(quiet)
+			+ (PortalStatus(line.thread.get()).isEmpty()
+				? 0
+				: Scaled(kDraftWidth))
 			+ Scaled(1);
 		const auto span = (thirds && needed <= int(2 * sixth)) ? 2 : 3;
 		if (used + span > kRowSixths) {
@@ -197,28 +232,22 @@ void TreeWidget::rebuild() {
 	auto &data = _controller->session().data();
 	auto &filters = data.chatsFilters();
 
-	// The first folder of unread chats gets its own tab.
+	// A folder of unread chats repeats the others, "all chats" skips it.
 	auto unreadFolder = FilterId(0);
 	for (const auto &filter : filters.list()) {
 		if (!unreadFolder && showsOnlyUnread(filter.id())) {
 			unreadFolder = filter.id();
 		}
 	}
-	_unreadFolder = unreadFolder;
-	const auto tabbed = !_filterId && unreadFolder;
 	const auto filtering = !_query.isEmpty();
-	// Typed text is looked for in everything, not only in unread chats.
-	_unreadTab = tabbed && !filtering && isCollapsed(kUnreadTabKey);
-	_shownFilterId = _unreadTab ? unreadFolder : _filterId;
-	_tabsHeight = tabbed ? (RowHeight() + Scaled(10)) : 0;
 
 	// Each folder is one section; "all chats" shows every folder.
 	auto folders = std::vector<FilterId>();
-	if (_shownFilterId) {
-		folders.push_back(_shownFilterId);
+	if (_filterId) {
+		folders.push_back(_filterId);
 	} else {
 		for (const auto &filter : filters.list()) {
-			if (!tabbed || filter.id() != unreadFolder) {
+			if (!unreadFolder || filter.id() != unreadFolder) {
 				folders.push_back(filter.id());
 			}
 		}
@@ -227,15 +256,6 @@ void TreeWidget::rebuild() {
 			return id != 0;
 		});
 	}
-	_tabCounts = Line();
-	if (tabbed) {
-		for (const auto row : filters.chatsList(unreadFolder)->indexed()->all()) {
-			if (const auto history = row->key().entry()->asHistory()) {
-				AddCounts(_tabCounts, history);
-			}
-		}
-	}
-
 	_lines.clear();
 	const auto addChat = [&](
 			not_null<History*> history,
@@ -370,7 +390,7 @@ void TreeWidget::rebuild() {
 	auto placed = std::set<PeerId>(); // Chats some folder already shows.
 	for (const auto filterId : folders) {
 		const auto leftovers = !filterId
-			&& !_shownFilterId
+			&& !_filterId
 			&& (folders.size() > 1);
 		const auto folderTitle = [&] {
 			for (const auto &filter : filters.list()) {
@@ -386,10 +406,10 @@ void TreeWidget::rebuild() {
 		const auto folderKey = SectionKey(filterId, "f");
 		// A folder opened from its tab shows its chats right away, no header.
 		const auto header = int(_lines.size());
-		const auto folderCollapsed = !_shownFilterId
+		const auto folderCollapsed = !_filterId
 			&& !filtering
 			&& isCollapsed(folderKey);
-		if (!_shownFilterId) {
+		if (!_filterId) {
 			_lines.push_back({
 				.kind = Kind::Section,
 				.depth = 0,
@@ -450,7 +470,7 @@ void TreeWidget::rebuild() {
 		} else {
 			addGroup(filterId, "b", u"BOT"_q, bots);
 		}
-		if (!_shownFilterId) {
+		if (!_filterId) {
 			auto inside = chats;
 			inside.insert(end(inside), begin(own), end(own));
 			inside.insert(end(inside), begin(bots), end(bots));
@@ -462,7 +482,7 @@ void TreeWidget::rebuild() {
 	}
 	// Archived chats are in no folder list, folded until asked for.
 	const auto archive = data.folderLoaded(Data::Folder::kId);
-	if (!_shownFilterId
+	if (!_filterId
 		&& archive
 		&& !archive->chatsList()->indexed()->empty()) {
 		const auto expanded = filtering || isCollapsed(kArchiveKey);
@@ -503,12 +523,8 @@ void TreeWidget::rebuild() {
 			_selectedId = IdOf(_lines[_selected]);
 		}
 	}
-	_tabs->setVisible(_tabsHeight > 0);
-	_tabs->setGeometry(0, 0, width(), _tabsHeight);
-	_tabs->raise();
-	_tabs->update();
 	const auto skip = Scaled(kTabsSkip);
-	_filterBar->setGeometry(0, _tabsHeight, width(), FilterHeight());
+	_filterBar->setGeometry(0, 0, width(), FilterHeight());
 	_filter->setGeometry(
 		skip,
 		Scaled(4),
@@ -520,7 +536,7 @@ void TreeWidget::rebuild() {
 }
 
 int TreeWidget::indentDepth(const Line &line) const {
-	return line.depth - (_shownFilterId ? 1 : 0);
+	return line.depth - (_filterId ? 1 : 0);
 }
 
 } // namespace Dialogs

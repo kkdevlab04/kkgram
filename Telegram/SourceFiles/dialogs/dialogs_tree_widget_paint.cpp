@@ -123,73 +123,6 @@ float64 TreeWidget::hoverValue(const LineId &id) const {
 	return (i != end(_hoverFades)) ? i->second.value(target) : target;
 }
 
-void TreeWidget::paintTabs() {
-	auto p = Painter(_tabs);
-	auto hq = PainterHighQualityEnabler(p);
-	p.fillRect(_tabs->rect(), st::dialogsBg);
-	const auto track = _tabs->rect().marginsRemoved(
-		{ Scaled(kTabsSkip), Scaled(4), Scaled(kTabsSkip), Scaled(4) });
-	const auto radius = Scaled(kPillRadius);
-	p.setPen(Qt::NoPen);
-	p.setBrush(st::dialogsBgOver);
-	p.drawRoundedRect(track, radius, radius);
-
-	const auto font = Zoomed(st::semiboldFont);
-	const auto half = track.width() / 2;
-	for (const auto unread : { false, true }) {
-		const auto rect = QRect(
-			track.x() + (unread ? half : 0),
-			track.y(),
-			unread ? (track.width() - half) : half,
-			track.height());
-		const auto on = (unread == _unreadTab);
-		if (on) {
-			p.setPen(Qt::NoPen);
-			p.setBrush(st::dialogsBgActive);
-			p.drawRoundedRect(rect, radius, radius);
-		}
-		const auto pin = isCollapsed(unread ? kPinUnreadKey : kPinAllKey)
-			? u"📌 "_q
-			: QString();
-		const auto text = pin + (unread ? u"안 읽음"_q : u"전체"_q);
-		const auto loud = !unread
-			? QString()
-			: _tabCounts.mention
-			? u"@"_q
-			: (_tabCounts.unread > 0)
-			? QString::number(_tabCounts.unread)
-			: QString();
-		const auto quiet = (unread && _tabCounts.quiet > 0)
-			? QString::number(_tabCounts.quiet)
-			: QString();
-		const auto full = font->width(text)
-			+ BadgeSpace(loud)
-			+ BadgeSpace(quiet);
-		auto x = rect.x() + std::max((rect.width() - full) / 2, 0);
-		const auto fg = on
-			? st::dialogsNameFgActive->c
-			: st::dialogsTextFg->c;
-		p.setFont(font);
-		p.setPen(fg);
-		p.drawText(
-			QRect(x, rect.y(), font->width(text), rect.height()),
-			Qt::AlignLeft | Qt::AlignVCenter,
-			text);
-		x += font->width(text);
-		auto faint = fg;
-		faint.setAlphaF(0.18);
-		x = PaintBadge(
-			p,
-			x,
-			rect.y(),
-			rect.height(),
-			loud,
-			st::attentionButtonFg->c,
-			st::dialogsUnreadFg->c);
-		PaintBadge(p, x, rect.y(), rect.height(), quiet, faint, fg);
-	}
-}
-
 QRect TreeWidget::glideRect() const {
 	const auto to = PillRect(_lines[_selected], _lines[_selected].top);
 	const auto progress = _glide.value(1.);
@@ -204,15 +137,13 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 	auto p = Painter(this);
 	const auto clip = e->rect();
 	p.fillRect(clip, st::dialogsBg);
-	if (_lines.empty() && (_unreadTab || !_query.isEmpty())) {
+	if (_lines.empty() && !_query.isEmpty()) {
 		p.setFont(Zoomed(st::dialogsTextFont));
 		p.setPen(st::dialogsTextFg);
 		p.drawText(
 			QRect(0, headerHeight(), width(), 2 * RowHeight()),
 			Qt::AlignCenter,
-			(_unreadTab
-				? u"안 읽은 대화가 없어요"_q
-				: u"맞는 방이 없어요"_q));
+			u"맞는 방이 없어요"_q);
 	}
 	if (_glide.animating() && _selected >= 0) {
 		// On its way the highlight is under every row, not part of one.
@@ -422,6 +353,25 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		: (Scaled(kPadding)
 			+ Scaled(kIconWidth)
 			+ (indentDepth(line) + 1) * Scaled(kIndent));
+	// Anything unread in an error topic tints the whole cell, muted or not.
+	const auto alert = cell
+		&& !active
+		&& (line.unread > 0 || line.quiet > 0)
+		&& line.text.contains(u"에러"_q);
+	if (alert) {
+		auto bg = st::attentionButtonFg->c;
+		bg.setAlphaF(0.25);
+		p.setPen(Qt::NoPen);
+		p.setBrush(bg);
+		p.drawRoundedRect(
+			QRect(
+				line.left,
+				top + Scaled(2),
+				line.width - Scaled(1),
+				RowHeight() - Scaled(4)),
+			Scaled(kPillRadius),
+			Scaled(kPillRadius));
+	}
 	const auto avatar = QRect(
 		cell ? (line.left + Scaled(4)) : AvatarLeft(nameLeft),
 		top + (RowHeight() - size) / 2,
@@ -493,12 +443,14 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		&& !line.expandable
 		&& thread != _active.get()
 		&& HasDraft(thread);
+	const auto status = cell ? PortalStatus(thread) : QString();
 	const auto nameRight = (cell
 		? (line.left + line.width - Scaled(1))
 		: (width() - Scaled(kPadding)))
 		- (line.expandable ? Scaled(kToggleWidth) + 4 : 0)
-		- (draft ? Scaled(kDraftWidth) : 0);
-	p.setPen(nameFg);
+		- (draft ? Scaled(kDraftWidth) : 0)
+		- (status.isEmpty() ? 0 : Scaled(kDraftWidth));
+	p.setPen(alert ? st::attentionButtonFg : nameFg);
 	const auto nameEnd = drawName(
 		(line.unread > 0 || line.quiet > 0)
 			? Zoomed(st::semiboldFont)
@@ -517,6 +469,19 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 				RowHeight()),
 			Qt::AlignCenter,
 			u"✏️"_q);
+	}
+	if (!status.isEmpty()) {
+		p.setFont(Zoomed(st::dialogsTextFont));
+		p.setPen(nameFg);
+		p.drawText(
+			QRect(
+				std::min(int(nameEnd), nameRight)
+					+ (draft ? Scaled(kDraftWidth) : 0),
+				top,
+				Scaled(kDraftWidth),
+				RowHeight()),
+			Qt::AlignCenter,
+			status);
 	}
 
 	if (_dragging
