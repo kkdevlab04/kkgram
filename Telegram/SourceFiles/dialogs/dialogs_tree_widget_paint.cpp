@@ -451,7 +451,7 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			: Zoomed(st::dialogsTextFont),
 		nameLeft,
 		nameRight,
-		cell ? 0. : 1.); // A topic's count sits on its picture.
+		0.); // The count sits on the picture.
 	if (draft) {
 		p.setFont(Zoomed(st::dialogsTextFont));
 		p.setPen(nameFg);
@@ -479,7 +479,7 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 	}
 
 	const auto &count = loudLabel.isEmpty() ? quietLabel : loudLabel;
-	if (cell && !count.isEmpty()) {
+	if (!count.isEmpty()) {
 		const auto small = BadgeFont();
 		const auto font = style::font(
 			small->size() - Scaled(1),
