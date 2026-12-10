@@ -32,6 +32,7 @@
 #include "ui/layers/generic_box.h"
 #include "ui/text/text_utilities.h"
 #include "ui/toast/toast.h"
+#include "ui/ui_utility.h"
 #include "ui/widgets/fields/input_field.h"
 #include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/popup_menu.h"
@@ -48,6 +49,7 @@
 #include <QtCore/QUrl>
 #include <QtGui/QClipboard>
 #include <QtGui/QContextMenuEvent>
+#include <QtGui/QCursor>
 #include <QtGui/QGuiApplication>
 #include <QtGui/QKeyEvent>
 #include <QtGui/QMouseEvent>
@@ -676,7 +678,23 @@ int TreeWidget::lineIndexAt(QPoint position) const {
 	}
 }
 
+QString TreeWidget::tooltipText() const {
+	const auto index = lineIndexAt(mapFromGlobal(QCursor::pos()));
+	return (index >= 0 && _lines[index].kind == Kind::Topic && !_dragging)
+		? _marks.hint(_lines[index].thread.get())
+		: QString();
+}
+
+QPoint TreeWidget::tooltipPos() const {
+	return QCursor::pos();
+}
+
+bool TreeWidget::tooltipWindowActive() const {
+	return Ui::AppInFocus() && Ui::InFocusChain(window());
+}
+
 void TreeWidget::leaveEventHook(QEvent *e) {
+	Ui::Tooltip::Hide();
 	setHovered(-1);
 	stopRipple();
 	Ui::RpWidget::leaveEventHook(e);
@@ -685,6 +703,11 @@ void TreeWidget::leaveEventHook(QEvent *e) {
 void TreeWidget::mouseMoveEvent(QMouseEvent *e) {
 	const auto index = lineIndexAt(e->pos());
 	setHovered(index);
+	if (index >= 0 && _lines[index].kind == Kind::Topic) {
+		Ui::Tooltip::Show(600, this);
+	} else {
+		Ui::Tooltip::Hide();
+	}
 	if ((!_dragHistory && !_dragTopic) || !(e->buttons() & Qt::LeftButton)) {
 		return;
 	}

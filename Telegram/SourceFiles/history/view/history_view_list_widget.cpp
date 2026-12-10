@@ -2973,14 +2973,27 @@ void ListWidget::updateItemsGeometry() {
 	refreshAttachmentsFromTill(first, count);
 }
 
+// The badge stays where it was clicked, the notices unfold below it.
 void ListWidget::toggleRepeats(FullMsgId id) {
-	foldRepeats(id);
+	const auto badgeTop = [&](not_null<Element*> view) {
+		return itemTop(view) + view->innerGeometry().y();
+	};
+	const auto clicked = viewForItem(id);
+	const auto offset = (clicked && clicked->repeatCount() > 1)
+		? std::make_optional(badgeTop(clicked) - _visibleTop)
+		: std::nullopt;
+	const auto badged = foldRepeats(id);
 	updateItemsGeometry();
 	updateSize();
+	if (offset && badged) {
+		_delegate->listScrollTo(badgeTop(badged) - *offset);
+	}
+	update();
 }
 
 // Notices alike but for their numbers are one: errors and good deploys.
-void ListWidget::foldRepeats(FullMsgId toggled) {
+Element *ListWidget::foldRepeats(FullMsgId toggled) {
+	auto result = (Element*)nullptr;
 	const auto keyOf = [](not_null<Element*> view) {
 		const auto item = view->data();
 		const auto topic = item->topic();
@@ -3005,7 +3018,8 @@ void ListWidget::foldRepeats(FullMsgId toggled) {
 		const auto opened = [&](Element *view) {
 			return _openRepeats.contains(idOf(view));
 		};
-		if (ranges::contains(group, toggled, idOf)) {
+		const auto wanted = ranges::contains(group, toggled, idOf);
+		if (wanted) {
 			const auto was = ranges::any_of(group, opened);
 			for (const auto view : group) {
 				if (was) {
@@ -3016,8 +3030,13 @@ void ListWidget::foldRepeats(FullMsgId toggled) {
 			}
 		}
 		const auto open = ranges::any_of(group, opened);
-		for (auto i = 0, count = int(group.size()); i != count; ++i) {
-			group[i]->setRepeat(i && !open, i ? 0 : count);
+		const auto count = int(group.size());
+		const auto badged = open ? (count - 1) : 0; // The topmost shown.
+		for (auto i = 0; i != count; ++i) {
+			group[i]->setRepeat(i && !open, (i == badged) ? count : 0);
+		}
+		if (wanted) {
+			result = group[badged];
 		}
 		group.clear();
 	};
@@ -3031,6 +3050,7 @@ void ListWidget::foldRepeats(FullMsgId toggled) {
 		groupKey = std::move(key);
 	}
 	apply();
+	return result;
 }
 
 void ListWidget::updateSize() {

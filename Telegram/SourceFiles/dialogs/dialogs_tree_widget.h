@@ -12,6 +12,7 @@
 #include "ui/rp_widget.h"
 #include "ui/widgets/menu/menu_add_action_callback.h"
 #include "ui/userpic_view.h"
+#include "ui/widgets/tooltip.h"
 
 #include <QtCore/QString>
 #include <QtGui/QImage>
@@ -45,7 +46,9 @@ class Thread;
 
 namespace Dialogs {
 
-class TreeWidget final : public Ui::RpWidget {
+class TreeWidget final
+	: public Ui::RpWidget
+	, public Ui::AbstractTooltipShower {
 public:
 	TreeWidget(
 		QWidget *parent,
@@ -70,6 +73,11 @@ public:
 
 	// Opens the row after (or before) the open chat, as the list is seen.
 	bool jump(int delta, bool unreadOnly, bool fromEdge = false);
+
+	// The mark of the topic under the mouse, in words.
+	QString tooltipText() const override;
+	QPoint tooltipPos() const override;
+	bool tooltipWindowActive() const override;
 
 protected:
 	void paintEvent(QPaintEvent *e) override;
@@ -215,7 +223,7 @@ private:
 	base::unique_qptr<Ui::PopupMenu> _menu;
 	LineId _menuId; // The row whose menu is open.
 	base::weak_ptr<Data::Thread> _active; // The open chat or topic.
-	Tree::Marks _marks;
+	mutable Tree::Marks _marks; // Asked for from the tooltip too.
 };
 
 } // namespace Dialogs

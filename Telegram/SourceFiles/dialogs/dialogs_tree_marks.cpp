@@ -81,6 +81,17 @@ constexpr auto kWaitingFor = 7 * kDay; // Older inquiries are let go.
 	return result + u"만"_q;
 }
 
+[[nodiscard]] QString Ago(TimeId date) {
+	const auto age = Age(date);
+	return (age == u"방금"_q) ? age : (age + u" 전"_q);
+}
+
+[[nodiscard]] QString FirstLine(const QString &text) {
+	constexpr auto kLength = 60;
+	const auto line = text.section(QChar('\n'), 0, 0).trimmed();
+	return (line.size() > kLength) ? (line.left(kLength) + u"…"_q) : line;
+}
+
 [[nodiscard]] bool IsSale(const QString &text) {
 	return !text.contains(u"요약"_q)
 		&& !text.contains(u"환불"_q)
@@ -137,18 +148,43 @@ QString Marks::text(Data::Thread *thread) {
 	return StatusMark(item->originalText().text);
 }
 
-QString Marks::waitingText(
+QString Marks::hint(Data::Thread *thread) {
+	const auto mark = text(thread);
+	if (mark.isEmpty()) {
+		return QString();
+	}
+	const auto topic = thread->asTopic();
+	const auto peerId = topic->history()->peer->id;
+	const auto i = _fetched.find({ peerId, topic->rootId() });
+	if (i == end(_fetched)) { // A link topic: the bot's last word.
+		const auto item = topic->lastMessage();
+		return FirstLine(item->originalText().text)
+			+ '\n'
+			+ Ago(item->date());
+	}
+	const auto &entry = i->second;
+	if (entry.kind == Kind::Waiting) {
+		const auto dates = unanswered(peerId, entry);
+		return u"답 안 한 문의 %1건 (최근 7일)\n가장 오래된 것: %2"_q
+			.arg(dates.size())
+			.arg(Ago(ranges::min(dates)));
+	}
+	return entry.noted
+		? (entry.note + '\n' + Ago(entry.noted))
+		: entry.note;
+}
+
+std::vector<TimeId> Marks::unanswered(
 		PeerId peerId,
-		const std::vector<MsgId> &waiting) const {
-	const auto count = ranges::count_if(waiting, [&](MsgId id) {
+		const Fetched &entry) const {
+	auto result = std::vector<TimeId>();
+	for (const auto &[id, date] : entry.waiting) {
 		const auto item = _session->data().message(peerId, id);
-		return !item || item->reactions().empty(); // A reaction answers.
-	});
-	return !count
-		? QString()
-		: (count == 1)
-		? u"⏳"_q
-		: u"⏳%1"_q.arg(count);
+		if (!item || item->reactions().empty()) { // A reaction answers.
+			result.push_back(date);
+		}
+	}
+	return result;
 }
 
 // Reactions given elsewhere to unloaded messages come with a new request.
@@ -173,8 +209,15 @@ QString Marks::fetched(not_null<Data::ForumTopic*> topic, Kind kind) {
 	entry.kind = kind;
 	const auto shown = [&] {
 		const auto &now = _fetched[key];
+		const auto count = (kind == Kind::Waiting)
+			? int(unanswered(peer->id, now).size())
+			: 0;
 		return (kind == Kind::Waiting)
-			? waitingText(peer->id, now.waiting)
+			? (!count
+				? QString()
+				: (count == 1)
+				? u"⏳"_q
+				: u"⏳%1"_q.arg(count))
 			: (kind != Kind::Alert)
 			? now.text
 			: now.alert
@@ -206,11 +249,14 @@ QString Marks::fetched(not_null<Data::ForumTopic*> topic, Kind kind) {
 		auto cad = 0.;
 		auto count = 0;
 		auto replied = base::flat_set<MsgId>();
-		auto waiting = std::vector<MsgId>();
+		auto waiting = std::vector<std::pair<MsgId, TimeId>>();
 		auto alert = TimeId();
+		auto sales = 0;
+		auto noted = TimeId();
+		auto note = QString();
+		auto failures = QStringList();
 		auto status = QString();
 		auto jobs = base::flat_set<QString>();
-		auto failed = 0;
 		const auto since = base::unixtime::now() - kWaitingFor;
 		result.match([](const MTPDmessages_messagesNotModified &) {
 		}, [&](const auto &data) {
@@ -234,7 +280,8 @@ QString Marks::fetched(not_null<Data::ForumTopic*> topic, Kind kind) {
 				}
 				if (kind == Kind::Alert) {
 					if (!alert && (bot || IsAlert(qs(fields.vmessage())))) {
-						alert = fields.vdate().v;
+						alert = noted = fields.vdate().v;
+						note = FirstLine(qs(fields.vmessage()));
 					}
 					continue;
 				} else if (kind == Kind::Status) {
@@ -248,10 +295,12 @@ QString Marks::fetched(not_null<Data::ForumTopic*> topic, Kind kind) {
 					if (jobs.emplace(job).second) { // Its newest word.
 						if (status.isEmpty()) {
 							status = mark;
+							noted = fields.vdate().v;
+							note = FirstLine(text);
 						}
 						if (mark == u"\u274C"_q
 							&& fields.vdate().v >= base::unixtime::now() - kDay) {
-							++failed;
+							failures.push_back(FirstLine(text));
 						}
 					}
 					continue;
@@ -262,7 +311,8 @@ QString Marks::fetched(not_null<Data::ForumTopic*> topic, Kind kind) {
 				}
 				const auto text = qs(fields.vmessage());
 				if (kind == Kind::Sales) {
-					if (IsSale(text)) {
+					if (IsSale(text) && (Won(text) || Cad(text) > 0.)) {
+						++sales;
 						total += Won(text);
 						cad += Cad(text);
 					}
@@ -274,13 +324,19 @@ QString Marks::fetched(not_null<Data::ForumTopic*> topic, Kind kind) {
 					; (text.contains(u"문의"_q) || text.contains(u"CS 메일"_q))
 					&& (!reactions || reactions->data().vresults().v.isEmpty())
 					&& !replied.contains(MsgId(fields.vid().v))) {
-					waiting.push_back(MsgId(fields.vid().v));
+					waiting.emplace_back(
+						MsgId(fields.vid().v),
+						fields.vdate().v);
 				}
 			}
 		});
-		if (failed) { // A later success of another job does not hide it.
+		if (const auto failed = int(failures.size())) {
+			// A later success of another job does not hide it.
 			status = u"\u274C"_q
 				+ ((failed > 1) ? QString::number(failed) : QString());
+			note = u"24시간 안 실패 %1건\n"_q.arg(failed)
+				+ failures.join(QChar('\n'));
+			noted = 0;
 		}
 		auto &entry = _fetched[key];
 		entry.request = 0;
@@ -296,6 +352,15 @@ QString Marks::fetched(not_null<Data::ForumTopic*> topic, Kind kind) {
 			: count
 			? u"+%1"_q.arg(count)
 			: QString();
+		if (kind == Kind::Sales) {
+			note = u"오늘 결제 %1건: %2"_q.arg(sales).arg(entry.text);
+		} else if (kind == Kind::Signups) {
+			note = u"오늘 신청 %1건"_q.arg(count);
+		} else if (kind == Kind::Alert) {
+			note = u"마지막 에러\n"_q + note;
+		}
+		entry.note = note;
+		entry.noted = noted;
 		_changed();
 	}).fail([=] {
 		_fetched[key].request = 0; // Asked again with the next message.

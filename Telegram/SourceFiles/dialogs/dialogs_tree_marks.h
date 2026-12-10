@@ -20,6 +20,7 @@ public:
 	Marks(not_null<Main::Session*> session, Fn<void()> changed);
 
 	[[nodiscard]] QString text(Data::Thread *thread);
+	[[nodiscard]] QString hint(Data::Thread *thread); // What the mark means.
 
 private:
 	enum class Kind {
@@ -33,8 +34,10 @@ private:
 		TimeId day = 0;
 		MsgId last = 0; // The topic's last message when asked.
 		QString text;
-		std::vector<MsgId> waiting; // Inquiries nobody answered.
+		std::vector<std::pair<MsgId, TimeId>> waiting; // Nobody answered.
 		TimeId alert = 0; // The newest error notice.
+		TimeId noted = 0; // When the notice named in the hint came.
+		QString note; // The hint, without ages.
 		Kind kind = Kind::Sales;
 		mtpRequestId request = 0;
 	};
@@ -42,9 +45,9 @@ private:
 	[[nodiscard]] QString fetched(
 		not_null<Data::ForumTopic*> topic,
 		Kind kind);
-	[[nodiscard]] QString waitingText(
+	[[nodiscard]] std::vector<TimeId> unanswered(
 		PeerId peerId,
-		const std::vector<MsgId> &waiting) const;
+		const Fetched &entry) const;
 	void tick();
 
 	const not_null<Main::Session*> _session;

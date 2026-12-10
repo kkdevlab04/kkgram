@@ -3998,7 +3998,7 @@ QRect Message::repeatBadge(QRect g) const {
 	const auto height = st::semiboldFont->height * 3 / 2;
 	return QRect(
 		g.x() + g.width() + height / 3,
-		g.y() + g.height() - height,
+		g.y(),
 		st::semiboldFont->width(text) + height,
 		height);
 }
