@@ -5,14 +5,7 @@
 #include "dialogs/dialogs_common.h"
 #include "styles/style_dialogs.h"
 
-namespace Data {
-class Thread;
-} // namespace Data
-
 namespace Dialogs::Tree {
-
-// The mark the portal bot's last word starts with in a link topic, or empty.
-[[nodiscard]] QString PortalStatus(Data::Thread *thread);
 
 // Plain pixel values, passed through Scaled() to follow the interface scale.
 constexpr auto kRowHeight = 30;
@@ -79,6 +72,13 @@ constexpr auto kTopicNameLength = 6;
 		: Scaled(3) + std::max(
 			BadgeHeight(),
 			BadgeFont()->width(label) + BadgeHeight() / 2);
+}
+
+// Width of a topic's mark with the gap before it.
+[[nodiscard]] inline int MarkSpace(const QString &mark) {
+	return mark.isEmpty()
+		? 0
+		: BadgeFont()->width(mark) + Scaled(6);
 }
 
 // Profile photo of a chat row, or the emoji picked instead of it.

@@ -1839,6 +1839,23 @@ void Message::draw(Painter &p, const PaintContext &context) const {
 	const auto stm = context.messageStyle();
 	const auto bubble = drawBubble();
 
+	if (bubble && repeatCount() > 1) {
+		const auto text = u"×%1"_q.arg(repeatCount());
+		const auto height = st::semiboldFont->height * 3 / 2;
+		const auto badge = QRect(
+			g.x() + g.width() + height / 3,
+			g.y() + g.height() - height,
+			st::semiboldFont->width(text) + height,
+			height);
+		auto hq = PainterHighQualityEnabler(p);
+		p.setPen(Qt::NoPen);
+		p.setBrush(context.st->msgServiceBg());
+		p.drawRoundedRect(badge, height / 2, height / 2);
+		p.setPen(context.st->msgServiceFg());
+		p.setFont(st::semiboldFont);
+		p.drawText(badge, Qt::AlignCenter, text);
+	}
+
 	if (const auto bar = Get<UnreadBar>()) {
 		auto unreadbarh = bar->height();
 		auto aboveh = 0;

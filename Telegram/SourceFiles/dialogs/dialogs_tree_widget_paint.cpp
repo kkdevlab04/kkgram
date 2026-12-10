@@ -443,13 +443,13 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		&& !line.expandable
 		&& thread != _active.get()
 		&& HasDraft(thread);
-	const auto status = cell ? PortalStatus(thread) : QString();
+	const auto status = cell ? _marks.text(thread) : QString();
 	const auto nameRight = (cell
 		? (line.left + line.width - Scaled(1))
 		: (width() - Scaled(kPadding)))
 		- (line.expandable ? Scaled(kToggleWidth) + 4 : 0)
 		- (draft ? Scaled(kDraftWidth) : 0)
-		- (status.isEmpty() ? 0 : Scaled(kDraftWidth));
+		- MarkSpace(status);
 	p.setPen(alert ? st::attentionButtonFg : nameFg);
 	const auto nameEnd = drawName(
 		(line.unread > 0 || line.quiet > 0)
@@ -471,14 +471,14 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			u"✏️"_q);
 	}
 	if (!status.isEmpty()) {
-		p.setFont(Zoomed(st::dialogsTextFont));
-		p.setPen(nameFg);
+		p.setFont(BadgeFont());
+		p.setPen(active ? st::dialogsNameFgActive : st::dialogsTextFg);
 		p.drawText(
 			QRect(
 				std::min(int(nameEnd), nameRight)
 					+ (draft ? Scaled(kDraftWidth) : 0),
 				top,
-				Scaled(kDraftWidth),
+				MarkSpace(status),
 				RowHeight()),
 			Qt::AlignCenter,
 			status);

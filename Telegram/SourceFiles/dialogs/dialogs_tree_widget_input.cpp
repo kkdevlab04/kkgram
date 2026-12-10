@@ -9,6 +9,7 @@
 #include "boxes/peers/edit_forum_topic_box.h"
 #include "boxes/premium_limits_box.h"
 #include "chat_helpers/compose/compose_show.h"
+#include "core/file_utilities.h"
 #include "data/data_channel.h"
 #include "data/data_chat.h"
 #include "data/data_chat_filters.h"
@@ -37,10 +38,12 @@
 #include "window/window_peer_menu.h"
 #include "window/window_separate_id.h"
 #include "window/window_session_controller.h"
+#include "settings.h"
 #include "styles/style_chat.h" // popupMenuExpandedSeparator
 #include "styles/style_dialogs.h"
 #include "styles/style_menu_icons.h"
 
+#include <QtCore/QFile>
 #include <QtCore/QRegularExpression>
 #include <QtCore/QUrl>
 #include <QtGui/QClipboard>
@@ -547,6 +550,28 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 				controller->showToast(
 					strong->title() + u"에 링크를 보냈어"_q);
 			}, &st::menuIconSend);
+		}
+	}
+	// Workspace pages from a local file, a line: chat id|label|https://...
+	if (const auto history = thread->asHistory()
+		; history && history->peer->isForum()) {
+		auto file = QFile(cWorkingDir() + u"tdata/kk_links.txt"_q);
+		if (file.open(QIODevice::ReadOnly)) {
+			const auto id = QString::number(
+				history->peer->id.value & PeerId::kChatTypeMask);
+			const auto lines = QString::fromUtf8(file.readAll()).split('\n');
+			for (const auto &line : lines) {
+				const auto parts = line.trimmed().split('|');
+				if (parts.size() != 3
+					|| parts[0] != id
+					|| !parts[2].startsWith(u"https://"_q)) {
+					continue;
+				}
+				const auto url = parts[2];
+				addAction(parts[1], [=] {
+					File::OpenUrl(url);
+				}, &st::menuIconLink);
+			}
 		}
 	}
 	if (const auto history = thread->asHistory()

@@ -1842,7 +1842,20 @@ bool Element::isHiddenByGroup() const {
 }
 
 bool Element::isHidden() const {
-	return isHiddenByGroup();
+	return isHiddenByGroup() || (_flags & Flag::HiddenByRepeat);
+}
+
+void Element::setRepeat(bool hidden, int count) {
+	_repeatCount = count;
+	if (hidden == bool(_flags & Flag::HiddenByRepeat)) {
+		return;
+	}
+	_flags ^= Flag::HiddenByRepeat;
+	setPendingResize();
+}
+
+int Element::repeatCount() const {
+	return _repeatCount;
 }
 
 void Element::overrideMedia(std::unique_ptr<Media> media) {

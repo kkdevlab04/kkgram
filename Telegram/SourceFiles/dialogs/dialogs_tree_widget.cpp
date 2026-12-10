@@ -121,7 +121,10 @@ TreeWidget::TreeWidget(
 	not_null<Window::SessionController*> controller)
 : Ui::RpWidget(parent)
 , _controller(controller)
-, _host(parent) {
+, _host(parent)
+, _marks(&controller->session(), [=] {
+	crl::on_main(this, [=] { rebuild(); });
+}) {
 	setMouseTracking(true);
 	_collapsed = _controller->session().settings().treeCollapsed();
 	setupFilter();
@@ -159,14 +162,12 @@ TreeWidget::TreeWidget(
 	) | rpl::on_next([=] {
 		update();
 	}, lifetime());
-	// The portal bot edits its answer, and its mark takes room in the row.
+	// A topic's mark follows new and edited messages and takes room.
 	_controller->session().changes().messageUpdates(
 		Data::MessageUpdate::Flag::Edited
 		| Data::MessageUpdate::Flag::NewAdded
 	) | rpl::filter([](const Data::MessageUpdate &update) {
-		return Data::IsPortalLinkTopic(
-			update.item->history()->peer->id,
-			update.item->topicRootId());
+		return update.item->history()->peer->isForum();
 	}) | rpl::on_next([=] {
 		crl::on_main(this, [=] { rebuild(); });
 	}, lifetime());

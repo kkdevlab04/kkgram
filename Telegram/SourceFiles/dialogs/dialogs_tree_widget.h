@@ -7,6 +7,7 @@
 #include "data/data_msg_id.h"
 #include "data/data_peer_id.h"
 #include "dialogs/dialogs_common.h"
+#include "dialogs/dialogs_tree_marks.h"
 #include "ui/effects/animations.h"
 #include "ui/rp_widget.h"
 #include "ui/widgets/menu/menu_add_action_callback.h"
@@ -214,6 +215,7 @@ private:
 	base::unique_qptr<Ui::PopupMenu> _menu;
 	LineId _menuId; // The row whose menu is open.
 	base::weak_ptr<Data::Thread> _active; // The open chat or topic.
+	Tree::Marks _marks;
 };
 
 } // namespace Dialogs

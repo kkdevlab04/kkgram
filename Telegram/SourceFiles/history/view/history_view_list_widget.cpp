@@ -38,6 +38,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "data/data_peer_values.h"
 #include "data/data_photo.h"
 #include "data/data_poll.h"
+#include "data/data_forum_topic.h"
 #include "data/data_session.h"
 #include "data/data_user.h"
 #include "dialogs/ui/dialogs_video_userpic.h"
@@ -2947,6 +2948,7 @@ void ListWidget::restoreState(not_null<ListMemento*> memento) {
 
 void ListWidget::updateItemsGeometry() {
 	invalidateAccessibleElements();
+	foldRepeats();
 	const auto count = int(_items.size());
 	const auto showBars = _delegate->listShowForumThreadBars();
 	const auto first = [&] {
@@ -2964,6 +2966,36 @@ void ListWidget::updateItemsGeometry() {
 		return count;
 	}();
 	refreshAttachmentsFromTill(first, count);
+}
+
+// Error topics only: notices alike but for their numbers are one error.
+void ListWidget::foldRepeats() {
+	const auto keyOf = [](not_null<Element*> view) {
+		const auto item = view->data();
+		const auto topic = item->topic();
+		if (!topic || topic->title().trimmed() != u"에러"_q) {
+			return QString();
+		}
+		auto result = item->originalText().text;
+		result.removeIf([](QChar ch) { return ch.isDigit(); });
+		return result;
+	};
+	auto newest = (Element*)nullptr;
+	auto newestKey = QString();
+	auto count = 0;
+	for (auto i = int(_items.size()); i != 0;) {
+		const auto view = _items[--i];
+		const auto key = keyOf(view);
+		if (newest && !key.isEmpty() && key == newestKey) {
+			view->setRepeat(true, 0);
+			newest->setRepeat(false, ++count);
+		} else {
+			newest = view;
+			newestKey = key;
+			count = 1;
+			view->setRepeat(false, count);
+		}
+	}
 }
 
 void ListWidget::updateSize() {

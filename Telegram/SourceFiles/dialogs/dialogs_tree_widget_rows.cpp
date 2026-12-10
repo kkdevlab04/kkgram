@@ -16,7 +16,6 @@
 #include "dialogs/dialogs_main_list.h"
 #include "dialogs/dialogs_row.h"
 #include "history/history.h"
-#include "history/history_item.h"
 #include "lang/lang_keys.h"
 #include "main/main_session.h"
 #include "ui/widgets/buttons.h"
@@ -27,38 +26,6 @@
 #include <algorithm>
 
 namespace Dialogs {
-namespace Tree {
-
-QString PortalStatus(Data::Thread *thread) {
-	const auto topic = thread ? thread->asTopic() : nullptr;
-	if (!topic
-		|| !Data::IsPortalLinkTopic(
-			topic->history()->peer->id,
-			topic->rootId())) {
-		return QString();
-	}
-	const auto item = topic->lastMessage();
-	const auto user = item ? item->from()->asUser() : nullptr;
-	if (!user || !user->isBot()) {
-		return QString();
-	}
-	const auto &text = item->originalText().text;
-	for (const auto &mark : {
-		u"✅"_q,
-		u"📥"_q,
-		u"⏳"_q,
-		u"⚠"_q,
-		u"❌"_q,
-	}) {
-		if (text.startsWith(mark)) {
-			return mark;
-		}
-	}
-	return QString();
-}
-
-} // namespace Tree
-
 using namespace Tree;
 
 // A chat stays with all its topics, or with just the topics that match.
@@ -142,9 +109,7 @@ void TreeWidget::placeLines() {
 			+ Zoomed(font)->width(TopicLabel(line.text))
 			+ BadgeSpace(loud)
 			+ BadgeSpace(quiet)
-			+ (PortalStatus(line.thread.get()).isEmpty()
-				? 0
-				: Scaled(kDraftWidth))
+			+ MarkSpace(_marks.text(line.thread.get()))
 			+ Scaled(1);
 		const auto span = (thirds && needed <= int(2 * sixth)) ? 2 : 3;
 		if (used + span > kRowSixths) {

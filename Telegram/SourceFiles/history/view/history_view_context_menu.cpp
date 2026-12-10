@@ -123,6 +123,8 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 
 #include <QtGui/QGuiApplication>
 #include <QtGui/QClipboard>
+#include <QtCore/QDateTime>
+#include <QtCore/QTimeZone>
 
 namespace HistoryView {
 namespace {
@@ -1394,10 +1396,36 @@ void AddTopMessageActions(
 	AddViewStatisticsAction(menu, request, list);
 }
 
+// An error notice with where and when, ready to paste into a work request.
+void AddTaskCopyAction(
+		not_null<Ui::PopupMenu*> menu,
+		const ContextMenuRequest &request) {
+	const auto item = request.item;
+	const auto topic = item ? item->topic() : nullptr;
+	if (!topic
+		|| !request.selectedItems.empty()
+		|| topic->title().trimmed() != u"에러"_q) {
+		return;
+	}
+	const auto when = QDateTime::fromSecsSinceEpoch(
+		item->date(),
+		QTimeZone(9 * 3600));
+	const auto text = u"아래 에러 확인해서 고쳐줘.\n"
+		"[%1 · %2 · %3 KST]\n%4"_q.arg(
+			item->history()->peer->name(),
+			topic->title(),
+			when.toString(u"yyyy-MM-dd HH:mm"_q),
+			item->originalText().text);
+	menu->addAction(u"작업 요청용 복사"_q, [=] {
+		QGuiApplication::clipboard()->setText(text);
+	}, &st::menuIconCopy);
+}
+
 void AddMessageActions(
 		not_null<Ui::PopupMenu*> menu,
 		const ContextMenuRequest &request,
 		not_null<ListWidget*> list) {
+	AddTaskCopyAction(menu, request);
 	AddPostLinkAction(menu, request);
 	AddForwardAction(menu, request, list);
 	AddOfferAction(menu, request, list);

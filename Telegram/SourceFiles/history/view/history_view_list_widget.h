@@ -791,6 +791,7 @@ private:
 	void checkMoveToOtherViewer();
 	void updateVisibleTopItem();
 	void updateItemsGeometry();
+	void foldRepeats();
 	[[nodiscard]] int collapseGapsTotal() const;
 	[[nodiscard]] AboutView *aboutView() const;
 	[[nodiscard]] int countBottomPadding() const;

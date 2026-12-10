@@ -453,6 +453,7 @@ public:
 		MediaOverriden           = 0x0800,
 		HeavyCustomEmoji         = 0x1000,
 		SummaryShown             = 0x2000,
+		HiddenByRepeat           = 0x4000,
 	};
 	using Flags = base::flags<Flag>;
 	friend inline constexpr auto is_flag_type(Flag) { return true; }
@@ -517,6 +518,9 @@ public:
 
 	[[nodiscard]] bool isHiddenByGroup() const;
 	[[nodiscard]] virtual bool isHidden() const;
+	// A repeated notice folds into its newest copy, which shows the count.
+	void setRepeat(bool hidden, int count);
+	[[nodiscard]] int repeatCount() const;
 
 	[[nodiscard]] bool isIsolatedEmoji() const {
 		return (_flags & Flag::SpecialOnlyEmoji)
@@ -877,6 +881,7 @@ private:
 
 	int _y = 0;
 	int _indexInBlock = -1;
+	int _repeatCount = 0;
 
 	mutable Flags _flags = Flag(0);
 	Context _context = Context();
