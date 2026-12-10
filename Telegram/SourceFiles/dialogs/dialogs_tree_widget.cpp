@@ -51,22 +51,25 @@ const auto kIcons = QStringList{
 struct ViewOptions {
 	bool folderTabs = false;
 	bool topicTabs = false;
+	int topicColumns = 0;
 };
 
 [[nodiscard]] QString ViewOptionsPath() {
 	return cWorkingDir() + u"tdata/kk_view_options"_q;
 }
 
-// Two flags as "0"/"1", both strips are hidden until switched on.
+// Two flags as "0"/"1" and the topic columns as "0", "2" or "3".
 [[nodiscard]] ViewOptions &CurrentViewOptions() {
 	static auto result = [] {
 		auto file = QFile(ViewOptionsPath());
 		const auto bytes = file.open(QIODevice::ReadOnly)
 			? file.readAll()
 			: QByteArray();
+		const auto columns = (bytes.size() > 2) ? (bytes[2] - '0') : 0;
 		return ViewOptions{
 			.folderTabs = (bytes.size() > 0) && (bytes[0] == '1'),
 			.topicTabs = (bytes.size() > 1) && (bytes[1] == '1'),
+			.topicColumns = (columns == 2 || columns == 3) ? columns : 0,
 		};
 	}();
 	return result;
@@ -84,6 +87,7 @@ void SaveViewOptions() {
 		const char bytes[] = {
 			options.folderTabs ? '1' : '0',
 			options.topicTabs ? '1' : '0',
+			char('0' + options.topicColumns),
 		};
 		file.write(bytes, sizeof(bytes));
 	}
@@ -112,6 +116,15 @@ void SetTopicTabsShown(bool shown) {
 	SaveViewOptions();
 }
 
+int TopicColumns() {
+	return CurrentViewOptions().topicColumns;
+}
+
+void SetTopicColumns(int columns) {
+	CurrentViewOptions().topicColumns = columns;
+	SaveViewOptions();
+}
+
 rpl::producer<> ViewOptionsChanges() {
 	return ViewOptionsStream().events();
 }
@@ -128,7 +141,9 @@ TreeWidget::TreeWidget(
 	setMouseTracking(true);
 	_collapsed = _controller->session().settings().treeCollapsed();
 	setupFilter();
-	HistoryView::TypographyChanges(
+	rpl::merge(
+		HistoryView::TypographyChanges(),
+		ViewOptionsChanges()
 	) | rpl::on_next([=] {
 		rebuild();
 	}, lifetime());

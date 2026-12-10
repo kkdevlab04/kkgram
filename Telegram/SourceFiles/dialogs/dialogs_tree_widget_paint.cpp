@@ -428,13 +428,26 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		&& !line.expandable
 		&& thread != _active.get()
 		&& HasDraft(thread);
-	const auto status = cell ? _marks.text(thread) : QString();
-	const auto nameRight = (cell
+	const auto room = (cell
 		? (line.left + line.width - Scaled(1))
 		: (width() - Scaled(kPadding)))
 		- (line.expandable ? Scaled(kToggleWidth) + 4 : 0)
-		- (draft ? Scaled(kDraftWidth) : 0)
-		- MarkSpace(status);
+		- (draft ? Scaled(kDraftWidth) : 0);
+	// In a narrow column the name stays, its mark waits for the mouse.
+	auto status = cell ? _marks.text(thread) : QString();
+	if (!status.isEmpty()) {
+		const auto label = TopicLabel(line.text);
+		const auto least = Zoomed(st::semiboldFont)->width(
+			(label.size() > 2) ? (label.left(2) + u"…"_q) : label);
+		if (room
+			- nameLeft
+			- BadgeSpace(loudLabel)
+			- BadgeSpace(quietLabel)
+			- MarkSpace(status) < least) {
+			status = QString();
+		}
+	}
+	const auto nameRight = room - MarkSpace(status);
 	p.setPen(alert ? st::attentionButtonFg : nameFg);
 	const auto nameEnd = drawName(
 		(line.unread > 0 || line.quiet > 0)

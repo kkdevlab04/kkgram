@@ -2672,6 +2672,18 @@ void SetupThemeSettings(
 		HistoryView::RowSpacing(),
 		step,
 		HistoryView::SetRowSpacing);
+	const auto columns = Dialogs::TopicColumns();
+	addSlider(
+		u"토픽 열"_q,
+		0,
+		2,
+		columns ? (columns - 1) : 0,
+		[](int value) {
+			return value ? u"%1열"_q.arg(value + 1) : u"자동"_q;
+		},
+		[](int value) {
+			Dialogs::SetTopicColumns(value ? (value + 1) : 0);
+		});
 	// Fonts are built at start, so letter spacing waits for the button.
 	const auto letter = container->lifetime().make_state<int>(
 		HistoryView::LetterSpacing());

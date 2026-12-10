@@ -1,6 +1,7 @@
 #include "dialogs/dialogs_tree_widget.h"
 
 #include "dialogs/dialogs_tree_widget_common.h"
+#include "dialogs/dialogs_view_options.h"
 #include "apiwrap.h"
 #include "data/data_chat_filters.h"
 #include "data/data_folder.h"
@@ -113,7 +114,11 @@ void TreeWidget::placeLines() {
 				? Scaled(kDraftWidth)
 				: 0)
 			+ Scaled(1);
-		const auto span = (thirds && needed <= int(2 * sixth)) ? 2 : 3;
+		const auto columns = TopicColumns();
+		const auto third = columns
+			? (columns == 3)
+			: (thirds && needed <= int(2 * sixth));
+		const auto span = third ? 2 : 3;
 		if (used + span > kRowSixths) {
 			bottom += RowHeight();
 			used = 0;
