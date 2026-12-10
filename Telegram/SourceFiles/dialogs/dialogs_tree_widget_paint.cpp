@@ -439,11 +439,7 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		const auto label = TopicLabel(line.text);
 		const auto least = Zoomed(st::semiboldFont)->width(
 			(label.size() > 2) ? (label.left(2) + u"…"_q) : label);
-		if (room
-			- nameLeft
-			- BadgeSpace(loudLabel)
-			- BadgeSpace(quietLabel)
-			- MarkSpace(status) < least) {
+		if (room - nameLeft - MarkSpace(status) < least) {
 			status = QString();
 		}
 	}
@@ -455,7 +451,7 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			: Zoomed(st::dialogsTextFont),
 		nameLeft,
 		nameRight,
-		1.);
+		cell ? 0. : 1.); // A topic's count sits on its picture.
 	if (draft) {
 		p.setFont(Zoomed(st::dialogsTextFont));
 		p.setPen(nameFg);
@@ -480,6 +476,31 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 				RowHeight()),
 			Qt::AlignCenter,
 			status);
+	}
+
+	const auto &count = loudLabel.isEmpty() ? quietLabel : loudLabel;
+	if (cell && !count.isEmpty()) {
+		const auto small = BadgeFont();
+		const auto font = style::font(
+			small->size() - Scaled(1),
+			small->flags(),
+			small->family());
+		const auto height = font->height - Scaled(1);
+		const auto wide = std::max(height, font->width(count) + Scaled(5));
+		const auto badge = QRect(
+			avatar.x() + avatar.width() - wide + Scaled(5),
+			std::max(top, avatar.y() - Scaled(3)),
+			wide,
+			height);
+		auto faint = st::dialogsUnreadBgMuted->c;
+		p.setPen(QPen(
+			(active ? st::dialogsBgActive : st::dialogsBg)->c,
+			Scaled(3) / 2.));
+		p.setBrush(loudLabel.isEmpty() ? faint : st::attentionButtonFg->c);
+		p.drawRoundedRect(badge, height / 2., height / 2.);
+		p.setFont(font);
+		p.setPen(st::dialogsUnreadFg);
+		p.drawText(badge, Qt::AlignCenter, count);
 	}
 
 	if (_dragging

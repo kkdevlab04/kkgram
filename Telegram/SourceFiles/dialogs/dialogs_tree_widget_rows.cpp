@@ -99,7 +99,6 @@ void TreeWidget::placeLines() {
 		const auto sixth = available / float64(kRowSixths);
 		const auto thirds = available
 			>= 3 * Scaled(kTopicCellWidth + 4 * HistoryView::TextZoom());
-		const auto &[loud, quiet] = BadgeLabels(line);
 		const auto &font = (line.unread > 0 || line.quiet > 0)
 			? st::semiboldFont
 			: st::dialogsTextFont;
@@ -107,8 +106,6 @@ void TreeWidget::placeLines() {
 			+ AvatarSize()
 			+ Scaled(3)
 			+ Zoomed(font)->width(TopicLabel(line.text))
-			+ BadgeSpace(loud)
-			+ BadgeSpace(quiet)
 			+ MarkSpace(_marks.text(line.thread.get()))
 			+ ((line.thread && HasDraft(line.thread.get()))
 				? Scaled(kDraftWidth)
