@@ -1276,7 +1276,6 @@ private:
 	[[nodiscard]] BlockPart makeViewChannel(not_null<ChannelData*> channel);
 	[[nodiscard]] BlockPart makeCommunityLink(not_null<PeerData*> peer);
 	void addCommunityHiddenNote();
-	[[nodiscard]] BlockPart makeTopicsList(not_null<Data::Forum*> forum);
 
 	[[nodiscard]] BlockPart makeDeleteReactionSection(GroupReactionOrigin data);
 	[[nodiscard]] BlockPart makeReportReactionSection(
@@ -2771,43 +2770,6 @@ void DetailsFiller::addCommunityHiddenNote() {
 	});
 }
 
-BlockPart DetailsFiller::makeTopicsList(not_null<Data::Forum*> forum) {
-	using namespace rpl::mappers;
-
-	const auto parent = _blocks.layout();
-	auto wrap = object_ptr<Ui::SlideWrap<Ui::VerticalLayout>>(
-		parent,
-		object_ptr<Ui::VerticalLayout>(parent));
-	const auto raw = wrap.data();
-	const auto window = _controller->parentController();
-	const auto peer = forum->peer();
-	auto showTopicsVisible = rpl::combine(
-		window->adaptive().oneColumnValue(),
-		window->shownForum().value(),
-		_1 || (_2 != forum));
-	const auto callback = [=] {
-		if (const auto forum = peer->forum()) {
-			if (peer->useSubsectionTabs()) {
-				window->searchInChat(forum->history());
-			} else {
-				window->showForum(forum);
-			}
-		}
-	};
-	raw->toggleOn(rpl::duplicate(showTopicsVisible));
-	AddMainButton(
-		raw->entity(),
-		tr::lng_forum_show_topics_list(),
-		std::move(showTopicsVisible),
-		callback,
-		nullptr,
-		nullptr);
-	return BlockPart{
-		.widget = std::move(wrap),
-		.shown = raw->toggledValue(),
-	};
-}
-
 void DetailsFiller::buildBlocks() {
 	Expects(!_topic || !_topic->creating());
 
@@ -2851,9 +2813,6 @@ void DetailsFiller::buildBlocks() {
 		addBotVerify();
 		if (!channel->isMegagroup()) {
 			_blocks.add(makeViewChannel(channel));
-		}
-		if (const auto forum = channel->forum()) {
-			_blocks.add(makeTopicsList(forum));
 		}
 	}
 }

@@ -61,13 +61,10 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/painter.h"
 #include "ui/ui_utility.h"
 #include "ui/vertical_list.h"
-#include "ui/widgets/menu/menu_add_action_callback_factory.h"
 #include "ui/widgets/popup_menu.h"
-#include "window/window_peer_menu.h"
 #include "window/window_session_controller.h"
 
 #include "styles/style_info.h"
-#include "styles/style_menu_icons.h"
 
 #include <QtCore/QMimeData>
 #include <QtCore/QRegularExpression>
@@ -135,121 +132,83 @@ private:
 
 };
 
-// One bot of the room: a click (or the right click menu) copies its ID.
-class BotRow final : public Ui::AbstractButton {
+// A title on the left, the value a click copies on the right.
+class CopyRow : public Ui::AbstractButton {
 public:
-	BotRow(
-		QWidget *parent,
-		not_null<Window::SessionController*> window,
-		not_null<UserData*> bot)
-	: AbstractButton(parent)
-	, _window(window)
-	, _bot(bot)
-	, _name(bot->name()) {
-		const auto id = QString::number(peerToUser(bot->id).bare);
-		const auto username = bot->username();
-		_info = u"ID "_q + id
-			+ (username.isEmpty() ? QString() : (u"  @"_q + username));
-		setAccessibleName(_name + ' ' + _info);
-		resize(parent->width(), 2 * st::normalFont->height + 2 * kSkip);
-		setClickedCallback([=] {
-			QGuiApplication::clipboard()->setText(id);
-			window->showToast(u"ID를 복사했어요: "_q + id);
-		});
-	}
-
-protected:
-	void paintEvent(QPaintEvent *e) override {
-		auto p = Painter(this);
-		p.fillRect(e->rect(), isOver() ? st::windowBgOver : st::windowBg);
-		const auto available = width() - 2 * kPadding;
-		const auto line = st::normalFont->height;
-		p.setFont(st::normalFont);
-		p.setPen(st::windowFg);
-		p.drawText(
-			kPadding,
-			kSkip + st::normalFont->ascent,
-			st::normalFont->elided(_name, available));
-		p.setPen(st::windowSubTextFg);
-		p.drawText(
-			kPadding,
-			kSkip + line + st::normalFont->ascent,
-			st::normalFont->elided(_info, available));
-	}
-
-	void contextMenuEvent(QContextMenuEvent *e) override {
-		_menu = base::make_unique_q<Ui::PopupMenu>(
-			this,
-			st::popupMenuWithIcons);
-		Window::AddCopyBotIdAction(
-			_window->uiShow(),
-			_bot,
-			Ui::Menu::CreateAddActionCallback(_menu.get()));
-		_menu->popup(e->globalPos());
-	}
-
-private:
-	static constexpr auto kSkip = 5;
-	static constexpr auto kPadding = 16;
-
-	const not_null<Window::SessionController*> _window;
-	const not_null<UserData*> _bot;
-	const QString _name;
-	QString _info;
-	base::unique_qptr<Ui::PopupMenu> _menu;
-
-};
-
-// The room's own IDs as a bot has to be given them.
-class IdRow final : public Ui::AbstractButton {
-public:
-	IdRow(
+	CopyRow(
 		QWidget *parent,
 		not_null<Window::SessionController*> window,
 		const QString &label,
 		const QString &value)
 	: AbstractButton(parent)
-	, _text(label + ' ' + value) {
-		setAccessibleName(_text);
-		resize(parent->width(), st::normalFont->height + 2 * kSkip);
+	, _window(window)
+	, _label(label)
+	, _value(value) {
+		setAccessibleName(label + ' ' + value);
 		setClickedCallback([=] {
-			QGuiApplication::clipboard()->setText(value);
-			window->showToast(u"복사했어요: "_q + value);
+			QGuiApplication::clipboard()->setText(_value);
+			_window->showToast(u"복사했어요: "_q + _value);
 		});
 	}
 
 protected:
-	void paintEvent(QPaintEvent *e) override {
-		auto p = Painter(this);
-		p.fillRect(e->rect(), isOver() ? st::windowBgOver : st::windowBg);
-		p.setFont(st::normalFont);
-		p.setPen(st::windowFg);
-		p.drawText(
-			kPadding,
-			kSkip + st::normalFont->ascent,
-			st::normalFont->elided(_text, width() - 2 * kPadding));
+	int resizeGetHeight(int newWidth) override {
+		const auto height = QFontMetrics(st::normalFont->f).boundingRect(
+			QRect(0, 0, newWidth - kValueLeft - kPadding, 1000),
+			Qt::TextWrapAnywhere,
+			shown()).height();
+		return std::max(height, st::normalFont->height) + 2 * kSkip;
 	}
 
-private:
-	static constexpr auto kSkip = 5;
-	static constexpr auto kPadding = 16;
+	void paintEvent(QPaintEvent *e) override {
+		auto p = Painter(this);
+		if (isOver()) {
+			auto hq = PainterHighQualityEnabler(p);
+			p.setPen(Qt::NoPen);
+			p.setBrush(st::windowBgRipple);
+			p.drawRoundedRect(rect().marginsRemoved({ 4, 0, 4, 0 }), 4, 4);
+		}
+		p.setFont(st::normalFont);
+		p.setPen(st::windowSubTextFg);
+		p.drawText(kPadding, kSkip + st::normalFont->ascent, _label);
+		p.setPen(copyable() ? st::windowActiveTextFg : st::windowSubTextFg);
+		p.drawText(
+			QRect(
+				kValueLeft,
+				kSkip,
+				width() - kValueLeft - kPadding,
+				height() - kSkip),
+			Qt::TextWrapAnywhere,
+			shown());
+	}
 
-	const QString _text;
+	[[nodiscard]] virtual QString shown() const {
+		return _value;
+	}
+	[[nodiscard]] virtual bool copyable() const {
+		return true;
+	}
+
+	static constexpr auto kSkip = 4;
+	static constexpr auto kPadding = 12;
+	static constexpr auto kValueLeft = 82;
+
+	const not_null<Window::SessionController*> _window;
+	const QString _label;
+	const QString _value;
 
 };
 
 // Shown on screen by request, but never written to disk or to the log.
-class BotKeyRow final : public Ui::AbstractButton {
+class BotKeyRow final : public CopyRow {
 public:
 	BotKeyRow(
 		QWidget *parent,
 		not_null<Window::SessionController*> window,
 		not_null<UserData*> bot)
-	: AbstractButton(parent)
-	, _window(window)
+	: CopyRow(parent, window, u"API 키"_q, QString())
 	, _id(QString::number(peerToUser(bot->id).bare)) {
 		setAccessibleName(u"API 키 복사"_q);
-		resize(parent->width(), 3 * st::normalFont->height + 2 * kSkip);
 		setClickedCallback([=] {
 			if (_key.isEmpty()) {
 				requestKey();
@@ -262,24 +221,19 @@ public:
 	}
 
 protected:
-	void paintEvent(QPaintEvent *e) override {
-		auto p = Painter(this);
-		p.fillRect(e->rect(), isOver() ? st::windowBgOver : st::windowBg);
-		const auto line = st::normalFont->height;
-		const auto available = width() - 2 * kPadding;
-		p.setFont(st::normalFont);
-		p.setPen(st::windowActiveTextFg);
-		p.drawText(kPadding, kSkip + st::normalFont->ascent, u"API 키"_q);
-		p.setPen(st::windowSubTextFg);
-		p.drawText(
-			QRect(kPadding, kSkip + line, available, 2 * line),
-			Qt::TextWrapAnywhere,
-			_key.isEmpty() ? _status : _key);
+	QString shown() const override {
+		return _key.isEmpty() ? _status : _key;
+	}
+	bool copyable() const override {
+		return !_key.isEmpty();
 	}
 
 private:
 	void setStatus(const QString &status) {
 		_status = status;
+		if (width() > 0) {
+			resizeToWidth(width());
+		}
 		update();
 	}
 
@@ -352,10 +306,6 @@ private:
 		return found;
 	}
 
-	static constexpr auto kSkip = 5;
-	static constexpr auto kPadding = 16;
-
-	const not_null<Window::SessionController*> _window;
 	const QString _id;
 	QString _key;
 	QString _status;
@@ -406,32 +356,81 @@ private:
 		while (inner->count()) {
 			delete inner->widgetAt(0);
 		}
+		const auto addBox = [&] {
+			const auto box = inner->add(
+				object_ptr<Ui::VerticalLayout>(inner),
+				QMargins(12, 4, 12, 4));
+			box->paintRequest() | rpl::on_next([=] {
+				auto p = QPainter(box);
+				auto hq = PainterHighQualityEnabler(p);
+				p.setPen(Qt::NoPen);
+				p.setBrush(st::windowBgOver);
+				p.drawRoundedRect(box->rect(), 8, 8);
+			}, box->lifetime());
+			Ui::AddSkip(box, 6);
+			return box;
+		};
+		const auto addTitle = [](
+				not_null<Ui::VerticalLayout*> to,
+				const QString &text,
+				bool strong) {
+			const auto title = to->add(object_ptr<Ui::FixedHeightWidget>(
+				to,
+				st::normalFont->height + 8));
+			title->paintRequest() | rpl::on_next([=] {
+				auto p = Painter(title);
+				const auto &font = strong ? st::semiboldFont : st::normalFont;
+				p.setFont(font);
+				p.setPen(strong ? st::windowFg : st::windowSubTextFg);
+				p.drawText(
+					12,
+					4 + font->ascent,
+					font->elided(text, title->width() - 24));
+			}, title->lifetime());
+		};
 		if (!peer->isUser()) {
 			const auto chatId = peer->isChat()
 				? -int64(peerToChat(peer->id).bare)
 				: -(1'000'000'000'000LL + int64(peerToChannel(peer->id).bare));
-			inner->add(object_ptr<IdRow>(
-				inner,
+			const auto box = addBox();
+			box->add(object_ptr<CopyRow>(
+				box,
 				window,
 				u"채팅 ID"_q,
 				QString::number(chatId)));
 			if (topicRootId) {
-				inner->add(object_ptr<IdRow>(
-					inner,
+				box->add(object_ptr<CopyRow>(
+					box,
 					window,
 					u"토픽 ID"_q,
 					QString::number(topicRootId.bare)));
 			}
+			Ui::AddSkip(box, 6);
 		}
 		if (!bots.empty()) {
-			Ui::AddSubsectionTitle(inner, rpl::single(peer->isUser()
-				? u"봇 (누르면 복사)"_q
-				: u"이 방의 봇 %1 (누르면 복사)"_q.arg(bots.size())));
+			addTitle(
+				inner,
+				u"봇 %1개 · 파란 글씨를 누르면 복사"_q.arg(bots.size()),
+				false);
 			for (const auto &bot : bots) {
-				inner->add(object_ptr<BotRow>(inner, window, bot));
-				if (bot->botInfo && bot->botInfo->canEditInformation) {
-					inner->add(object_ptr<BotKeyRow>(inner, window, bot));
+				const auto box = addBox();
+				addTitle(box, bot->name(), true);
+				box->add(object_ptr<CopyRow>(
+					box,
+					window,
+					u"ID"_q,
+					QString::number(peerToUser(bot->id).bare)));
+				if (const auto name = bot->username(); !name.isEmpty()) {
+					box->add(object_ptr<CopyRow>(
+						box,
+						window,
+						u"유저네임"_q,
+						'@' + name));
 				}
+				if (bot->botInfo && bot->botInfo->canEditInformation) {
+					box->add(object_ptr<BotKeyRow>(box, window, bot));
+				}
+				Ui::AddSkip(box, 6);
 			}
 		}
 		inner->resizeToWidth(inner->width());
