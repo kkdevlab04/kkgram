@@ -560,7 +560,7 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 			}, &st::menuIconSend);
 		}
 	}
-	// Workspace pages from a local file, a line: chat id|label|https://...
+	// Workspace pages from a local file: chat id|label|https://...|icon
 	if (const auto history = thread->asHistory()
 		; history && history->peer->isForum()) {
 		auto file = QFile(cWorkingDir() + u"tdata/kk_links.txt"_q);
@@ -568,17 +568,35 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 			const auto id = QString::number(
 				history->peer->id.value & PeerId::kChatTypeMask);
 			const auto lines = QString::fromUtf8(file.readAll()).split('\n');
+			auto added = false;
 			for (const auto &line : lines) {
 				const auto parts = line.trimmed().split('|');
-				if (parts.size() != 3
+				if (parts.size() < 3
 					|| parts[0] != id
 					|| !parts[2].startsWith(u"https://"_q)) {
 					continue;
 				}
 				const auto url = parts[2];
+				const auto name = (parts.size() > 3) ? parts[3] : QString();
 				addAction(parts[1], [=] {
 					File::OpenUrl(url);
-				}, &st::menuIconLink);
+				}, (name == u"github"_q)
+					? &st::menuIconKkGithub
+					: (name == u"video"_q)
+					? &st::menuIconVideoChat
+					: (name == u"manage"_q)
+					? &st::menuIconManage
+					: (name == u"photos"_q)
+					? &st::menuIconPhotoSet
+					: (name == u"done"_q)
+					? &st::menuIconSelect
+					: &st::menuIconLink);
+				added = true;
+			}
+			if (added) {
+				addAction({
+					.separatorSt = &st::popupMenuExpandedSeparator.menu.separator,
+				});
 			}
 		}
 	}

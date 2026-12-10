@@ -319,3 +319,5 @@ mediaSpeedSuperFast: icon {{ "player/speed/audiospeed_menu_2.0", mediaviewMenuFg
 mediaSpeedSuperFastActive: icon {{ "player/speed/audiospeed_menu_2.0", mediaviewTextLinkFg }};
 
 menuIconChangeOrder: icon {{ "player/player_order", menuIconColor }};
+
+menuIconKkGithub: icon {{ "menu/kk_github-24x24", menuIconColor }};
