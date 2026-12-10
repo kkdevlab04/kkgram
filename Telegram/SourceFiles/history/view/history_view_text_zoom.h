@@ -8,11 +8,11 @@ namespace HistoryView {
 
 inline constexpr auto kTextZoomMin = -4;
 inline constexpr auto kTextZoomMax = 8;
-inline constexpr auto kLineSpacingMin = -3;
+inline constexpr auto kLineSpacingMin = -6;
 inline constexpr auto kLineSpacingMax = 12;
-inline constexpr auto kRowSpacingMin = -6;
+inline constexpr auto kRowSpacingMin = -12;
 inline constexpr auto kRowSpacingMax = 12;
-inline constexpr auto kLetterSpacingMin = -4; // Quarters of a pixel.
+inline constexpr auto kLetterSpacingMin = -8; // Quarters of a pixel.
 inline constexpr auto kLetterSpacingMax = 8;
 
 // Implemented in history_view_element.cpp, which knows every message view.

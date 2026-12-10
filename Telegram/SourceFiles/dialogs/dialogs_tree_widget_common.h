@@ -12,6 +12,7 @@ namespace Dialogs::Tree {
 
 // Plain pixel values, passed through Scaled() to follow the interface scale.
 constexpr auto kRowHeight = 30;
+constexpr auto kMinRowHeight = 16; // Letters still fit.
 constexpr auto kIndent = 14;
 constexpr auto kPadding = 12;
 constexpr auto kToggleWidth = 14;
@@ -37,9 +38,11 @@ constexpr auto kTopicNameLength = 6;
 }
 
 [[nodiscard]] inline int RowHeight() {
-	return Scaled(kRowHeight
-		+ 2 * HistoryView::TextZoom()
-		+ HistoryView::RowSpacing());
+	return Scaled(std::max(
+		kRowHeight
+			+ 2 * HistoryView::TextZoom()
+			+ HistoryView::RowSpacing(),
+		kMinRowHeight));
 }
 
 [[nodiscard]] inline int FilterHeight() {
@@ -94,8 +97,10 @@ constexpr auto kTopicNameLength = 6;
 
 // Profile photo of a chat row, or the emoji picked instead of it.
 [[nodiscard]] inline int AvatarSize() {
-	// Follows the text size only, row spacing just moves rows apart.
-	return Scaled(kRowHeight - 8 + 2 * HistoryView::TextZoom());
+	// Follows the text size, shrinks only when a row gets too low for it.
+	return std::min(
+		Scaled(kRowHeight - 8 + 2 * HistoryView::TextZoom()),
+		RowHeight() - Scaled(2));
 }
 
 // How far the text size step stretches pictures of a fixed pixel size.
