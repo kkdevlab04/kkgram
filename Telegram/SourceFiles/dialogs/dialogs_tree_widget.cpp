@@ -171,6 +171,14 @@ TreeWidget::TreeWidget(
 	}) | rpl::on_next([=] {
 		crl::on_main(this, [=] { rebuild(); });
 	}, lifetime());
+	// A reaction answers an inquiry.
+	_controller->session().data().itemDataChanges(
+	) | rpl::filter([](not_null<HistoryItem*> item) {
+		const auto topic = item->topic();
+		return topic && (topic->title().trimmed() == u"CS"_q);
+	}) | rpl::on_next([=] {
+		crl::on_main(this, [=] { rebuild(); });
+	}, lifetime());
 }
 
 TreeWidget::~TreeWidget() = default;

@@ -2968,15 +2968,20 @@ void ListWidget::updateItemsGeometry() {
 	refreshAttachmentsFromTill(first, count);
 }
 
-// Error topics only: notices alike but for their numbers are one error.
+// Notices alike but for their numbers are one: errors and good deploys.
 void ListWidget::foldRepeats() {
 	const auto keyOf = [](not_null<Element*> view) {
 		const auto item = view->data();
 		const auto topic = item->topic();
-		if (!topic || topic->title().trimmed() != u"에러"_q) {
+		if (!topic) {
 			return QString();
 		}
+		const auto title = topic->title().trimmed();
 		auto result = item->originalText().text;
+		if (title != u"에러"_q
+			&& (title != u"개발"_q || !result.startsWith(u"\u2705"_q))) {
+			return QString();
+		}
 		result.removeIf([](QChar ch) { return ch.isDigit(); });
 		return result;
 	};

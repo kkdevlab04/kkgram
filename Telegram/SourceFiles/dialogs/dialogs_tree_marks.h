@@ -22,19 +22,35 @@ public:
 	[[nodiscard]] QString text(Data::Thread *thread);
 
 private:
-	struct Today {
+	enum class Kind {
+		Sales,
+		Signups,
+		Waiting,
+		Alert,
+		Status,
+	};
+	struct Fetched {
 		TimeId day = 0;
 		MsgId last = 0; // The topic's last message when asked.
 		QString text;
+		std::vector<MsgId> waiting; // Inquiries nobody answered.
+		TimeId alert = 0; // The newest error notice.
+		Kind kind = Kind::Sales;
 		mtpRequestId request = 0;
 	};
 
-	[[nodiscard]] QString today(not_null<Data::ForumTopic*> topic, bool sum);
+	[[nodiscard]] QString fetched(
+		not_null<Data::ForumTopic*> topic,
+		Kind kind);
+	[[nodiscard]] QString waitingText(
+		PeerId peerId,
+		const std::vector<MsgId> &waiting) const;
+	void tick();
 
 	const not_null<Main::Session*> _session;
 	const Fn<void()> _changed;
 	MTP::Sender _api;
-	base::flat_map<std::pair<PeerId, MsgId>, Today> _today;
+	base::flat_map<std::pair<PeerId, MsgId>, Fetched> _fetched;
 	base::Timer _tick; // "3분" grows and a new day starts at midnight.
 
 };
