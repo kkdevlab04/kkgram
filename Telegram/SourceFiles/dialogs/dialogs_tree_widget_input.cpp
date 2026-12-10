@@ -522,6 +522,12 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 				EditExistingFilter(controller, folder);
 			}, &st::menuIconEdit);
 		}
+		if (const auto key = _lines[index].key; key.startsWith(u"f:"_q)) {
+			addAction(u"아이콘 바꾸기"_q, [=] {
+				// After this menu is gone, the icons take its place.
+				crl::on_main(this, [=] { openIconMenu(key); });
+			}, &st::menuIconEdit);
+		}
 		addMarkReadAction(folder, _lines[index].key == kArchiveKey, addAction);
 		if (!_menu->empty()) {
 			_menu->popup(pos);
@@ -810,14 +816,9 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 		setSelected(index);
 	}
 	const auto x = e->pos().x();
-	const auto nameLeft = Scaled(kPadding) + Scaled(kIconWidth) + (indentDepth(line) + 1) * Scaled(kIndent)
-			- (line.kind == Kind::Topic ? st::defaultForumTopicIcon.size + 2 : 0);
+	const auto nameLeft = Scaled(kPadding) + (line.depth + 1) * Scaled(kIndent);
 	if (line.kind == Kind::Section) {
-		if (line.key.startsWith(u"f:"_q) && x < Scaled(kPadding) + Scaled(kIconWidth)) {
-			openIconMenu(line.key);
-		} else {
-			toggleCollapsed(line.key);
-		}
+		toggleCollapsed(line.key);
 	} else if (line.kind == Kind::Chat && x >= AvatarLeft(nameLeft) && x < nameLeft) {
 		openIconMenu(line.iconKey);
 	} else if (line.expandable && x >= width() - Scaled(kPadding) - Scaled(kToggleWidth) - 4) {

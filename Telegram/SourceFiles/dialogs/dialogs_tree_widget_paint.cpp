@@ -235,8 +235,7 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			|| (_lines[next].kind != Kind::Topic);
 		// Under the middle of the chat's photo, three indents to the left.
 		const auto x = AvatarLeft(Scaled(kPadding)
-			+ Scaled(kIconWidth)
-			+ (indentDepth(line) - 2) * Scaled(kIndent)) + AvatarSize() / 2;
+			+ (line.depth - 2) * Scaled(kIndent)) + AvatarSize() / 2;
 		const auto from = top + (first ? Scaled(2) : 0);
 		const auto till = top + RowHeight() - (last ? Scaled(6) : 0);
 		const auto thickness = Scaled(15) / 10.;
@@ -309,41 +308,36 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			p.drawRoundedRect(pill.adjusted(1, 1, -1, -1), radius, radius);
 		}
 		const auto icon = iconOf(line.key);
-		// An empty icon slot shows its "+" only under the mouse,
-		// and only folder headers take an icon.
-		const auto plus = line.key.startsWith(u"f:"_q) ? hover : 0.;
-		p.setOpacity(icon.isEmpty() ? (opacity * plus) : opacity);
-		p.setFont(Zoomed(st::semiboldFont));
-		p.setPen(icon.isEmpty() ? st::dialogsTextFg : nameFg);
-		p.drawText(
-			QRect(left, top, Scaled(kIconWidth), RowHeight()),
-			Qt::AlignCenter,
-			icon.isEmpty() ? u"+"_q : icon);
-		p.setOpacity(opacity);
-		const auto chevron = left + Scaled(kIconWidth);
 		PaintChevron(
 			p,
-			QPointF(chevron + Scaled(kToggleWidth) / 2., rect.center().y() + 1),
+			QPointF(left + Scaled(kToggleWidth) / 2., rect.center().y() + 1),
 			open,
 			toggleFg->c);
+		// A picked folder icon takes room, an empty slot does not.
+		const auto slot = icon.isEmpty() ? 0 : Scaled(kIconWidth);
+		if (slot) {
+			p.setFont(Zoomed(st::semiboldFont));
+			p.setPen(nameFg);
+			p.drawText(
+				QRect(left + Scaled(kToggleWidth), top, slot, RowHeight()),
+				Qt::AlignCenter,
+				icon);
+		}
 		p.setPen(toggleFg);
 		drawName(
 			Zoomed(st::semiboldFont),
-			chevron + Scaled(kToggleWidth) + Scaled(4),
+			left + Scaled(kToggleWidth) + slot + Scaled(4),
 			width() - Scaled(kPadding),
 			1. - open); // A closed section tells what waits inside.
 		return;
 	}
 
-	// Names line up under the folder name, past the folder icon slot.
 	const auto icon = iconOf(line.iconKey);
 	const auto size = AvatarSize();
 	const auto cell = (line.kind == Kind::Topic);
 	const auto nameLeft = cell
 		? (line.left + Scaled(4) + size + Scaled(3))
-		: (Scaled(kPadding)
-			+ Scaled(kIconWidth)
-			+ (indentDepth(line) + 1) * Scaled(kIndent));
+		: (Scaled(kPadding) + (line.depth + 1) * Scaled(kIndent));
 	// Anything unread in an error topic tints the whole cell, muted or not.
 	const auto alert = cell
 		&& !active

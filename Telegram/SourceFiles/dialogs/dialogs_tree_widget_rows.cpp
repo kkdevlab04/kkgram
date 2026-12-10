@@ -88,8 +88,7 @@ void TreeWidget::placeLines() {
 			continue;
 		}
 		const auto nameLeft = Scaled(kPadding)
-			+ Scaled(kIconWidth)
-			+ (indentDepth(line) + 1) * Scaled(kIndent)
+			+ (line.depth + 1) * Scaled(kIndent)
 			- st::defaultForumTopicIcon.size
 			- 2;
 		const auto left = AvatarLeft(nameLeft) - Scaled(4);
