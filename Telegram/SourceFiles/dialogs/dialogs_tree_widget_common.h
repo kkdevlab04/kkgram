@@ -21,6 +21,7 @@ constexpr auto kIconWidth = 22;
 constexpr auto kPillSkip = 6;
 constexpr auto kPillRadius = 7;
 constexpr auto kSectionGap = 10;
+constexpr auto kRoomGap = 14; // Between rooms, a line in its middle.
 constexpr auto kTabsSkip = 8; // Beside the filter.
 inline const auto kArchiveKey = u"a:archive"_q; // Present while unfolded.
 constexpr auto kHoverDuration = crl::time(150);

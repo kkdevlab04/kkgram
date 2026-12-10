@@ -172,6 +172,17 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 
 void TreeWidget::paintLine(Painter &p, int index, int top) {
 	const auto &line = _lines[index];
+	if (line.apart) {
+		auto color = st::dialogsTextFg->c;
+		color.setAlphaF(0.22);
+		p.fillRect(
+			QRect(
+				Scaled(kPadding),
+				top - Scaled(kRoomGap) / 2 - 1,
+				width() - 2 * Scaled(kPadding),
+				Scaled(1)),
+			color);
+	}
 	const auto id = IdOf(line);
 	const auto rect = QRect(0, top, width(), RowHeight());
 	const auto pill = PillRect(line, top);

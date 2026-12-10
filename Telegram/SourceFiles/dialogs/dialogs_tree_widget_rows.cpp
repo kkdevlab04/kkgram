@@ -71,7 +71,9 @@ void TreeWidget::placeLines() {
 	// Short names stand three in a row, long ones two and may be cut.
 	auto bottom = headerHeight();
 	auto used = 0; // Sixths of the topic row.
+	auto before = Kind::Section;
 	for (auto &line : _lines) {
+		const auto previous = std::exchange(before, line.kind);
 		if (line.kind != Kind::Topic) {
 			if (used) {
 				bottom += RowHeight();
@@ -81,6 +83,15 @@ void TreeWidget::placeLines() {
 				&& !line.depth
 				&& bottom > headerHeight()) {
 				bottom += Scaled(kSectionGap);
+			}
+			// A room with its topics is one block, set apart from the next.
+			line.apart = (line.kind == Kind::Chat)
+				&& (previous == Kind::Topic
+					|| (previous == Kind::Chat
+						&& line.expandable
+						&& line.expanded));
+			if (line.apart) {
+				bottom += Scaled(kRoomGap);
 			}
 			line.top = bottom;
 			line.left = 0;

@@ -108,6 +108,7 @@ private:
 		bool mention = false;
 		base::weak_ptr<Data::Thread> thread; // Topics can be deleted.
 		int top = 0; // Folders stand apart, so rows are not evenly spaced.
+		bool apart = false; // The first row of a room after another one.
 		int left = 0; // Topics share a row, other lines take all of it.
 		int width = 0;
 	};
