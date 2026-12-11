@@ -2684,31 +2684,23 @@ void SetupThemeSettings(
 		[](int value) {
 			Dialogs::SetTopicColumns(value ? (value + 1) : 0);
 		});
-	// Fonts are built at start, so letter spacing waits for the button.
-	const auto letter = container->lifetime().make_state<int>(
-		HistoryView::LetterSpacing());
+	// Fonts are built at start, so a new letter spacing restarts the app.
 	const auto moveLetter = addSlider(
-		u"자간"_q,
+		u"자간 (놓으면 앱 재시작)"_q,
 		HistoryView::kLetterSpacingMin,
 		HistoryView::kLetterSpacingMax,
-		*letter,
+		HistoryView::LetterSpacing(),
 		[](int value) {
 			return !value
 				? u"기본"_q
 				: u"%1px"_q.arg(value / 4., 0, 'g', 3);
 		},
-		[=](int value) { *letter = value; });
-	AddButtonWithIcon(
-		container,
-		rpl::single(u"자간 적용 (앱 재시작)"_q),
-		st::settingsButton,
-		{ &st::menuIconFont }
-	)->setClickedCallback([=] {
-		if (*letter != HistoryView::LetterSpacing()) {
-			HistoryView::SetLetterSpacing(*letter);
-			Core::Restart();
-		}
-	});
+		[](int value) {
+			if (value != HistoryView::LetterSpacing()) {
+				HistoryView::SetLetterSpacing(value);
+				Core::Restart();
+			}
+		});
 	AddButtonWithIcon(
 		container,
 		rpl::single(u"크기·간격 기본값으로"_q),
@@ -2722,7 +2714,6 @@ void SetupThemeSettings(
 		moveLine(0);
 		moveRow(0);
 		moveLetter(0);
-		*letter = 0;
 		if (HistoryView::LetterSpacing()) {
 			HistoryView::SetLetterSpacing(0);
 			Core::Restart();
