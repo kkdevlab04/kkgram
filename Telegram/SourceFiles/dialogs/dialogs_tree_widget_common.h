@@ -131,6 +131,10 @@ constexpr auto kTopicNameLength = 6;
 	return u"r:%1="_q.arg(peerId.value);
 }
 
+[[nodiscard]] inline QString RoomOrderPrefix(FilterId filterId) {
+	return u"rooms:%1="_q.arg(filterId);
+}
+
 [[nodiscard]] inline QString SectionKey(FilterId filterId, const char *kind) {
 	return u"%1:%2"_q.arg(kind).arg(filterId);
 }

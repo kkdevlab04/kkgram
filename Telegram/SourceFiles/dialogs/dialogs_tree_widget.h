@@ -179,6 +179,13 @@ private:
 	void updateAutoScroll(QPoint position);
 	void stopDragging();
 	void cancelDrag();
+	[[nodiscard]] QStringList roomOrder(FilterId filterId) const;
+	void setRoomOrder(FilterId filterId, const QStringList &order);
+	void placeRooms(FilterId filterId, std::vector<History*> &list) const;
+	void moveChat(
+		not_null<History*> moved,
+		not_null<History*> target,
+		bool after);
 	void moveTopic(
 		not_null<Data::ForumTopic*> moved,
 		not_null<Data::ForumTopic*> target,
@@ -216,6 +223,7 @@ private:
 	base::weak_ptr<Data::Thread> _dragTopic; // Pressed topic row.
 	base::weak_ptr<Data::Thread> _dropTopic; // Topic the drop lands next to.
 	bool _dropAfter = false;
+	History *_dropChat = nullptr; // Chat the carried chat lands next to.
 	base::Timer _autoScroll;
 	int _scrollDirection = 0;
 	rpl::event_stream<int> _scrollRequests;

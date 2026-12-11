@@ -262,6 +262,31 @@ void TreeWidget::updateTopicDrop(QPoint position) {
 	}
 }
 
+void TreeWidget::moveChat(
+		not_null<History*> moved,
+		not_null<History*> target,
+		bool after) {
+	const auto id = [](not_null<History*> history) {
+		return QString::number(history->peer->id.value);
+	};
+	auto order = QStringList();
+	for (const auto &line : _lines) {
+		const auto thread = line.thread.get();
+		const auto history = thread ? thread->asHistory() : nullptr;
+		if (line.kind == Kind::Chat
+			&& history
+			&& history != moved
+			&& line.filterId == _dragFrom) {
+			order.push_back(id(history));
+		}
+	}
+	const auto at = order.indexOf(id(target));
+	if (at >= 0) {
+		order.insert(at + (after ? 1 : 0), id(moved));
+		setRoomOrder(_dragFrom, order);
+	}
+}
+
 void TreeWidget::moveTopic(
 		not_null<Data::ForumTopic*> moved,
 		not_null<Data::ForumTopic*> target,
@@ -649,6 +674,12 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 			}, &st::menuIconRestore);
 		}
 	}
+	if (const auto from = _lines[index].filterId
+		; thread->asHistory() && !roomOrder(from).empty()) {
+		addAction(u"대화방 순서 초기화"_q, [=] {
+			setRoomOrder(from, {});
+		}, &st::menuIconRestore);
+	}
 	// Pinning belongs to the folder the row sits in, if that folder has it.
 	const auto pinFolder = [&] {
 		const auto history = thread->asHistory();
@@ -759,6 +790,22 @@ void TreeWidget::updateDrag(QPoint position) {
 			? _lines[index].filterId
 			: FilterId(0);
 		_dropFilter = (to != _dragFrom) ? to : FilterId(0);
+		_dropChat = nullptr;
+		if (index >= 0
+			&& visibleRegion().contains(position)
+			&& to == _dragFrom
+			&& _query.isEmpty() // Hidden chats would lose their place.
+			&& !showsOnlyUnread(_dragFrom)) {
+			// A topic row stands for its chat.
+			const auto &line = _lines[index];
+			const auto thread = line.thread.get();
+			const auto over = thread ? thread->owningHistory().get() : nullptr;
+			if (over && over != _dragHistory) {
+				_dropChat = over;
+				_dropAfter = (line.kind == Kind::Topic)
+					|| (position.y() - line.top > RowHeight() / 2);
+			}
+		}
 	}
 	update();
 }
@@ -790,6 +837,7 @@ void TreeWidget::cancelDrag() {
 	_dragTopic = {};
 	_dropTopic = {};
 	_dropFilter = 0;
+	_dropChat = nullptr;
 	_dragging = false;
 	stopDragging();
 	update();
@@ -867,6 +915,7 @@ void TreeWidget::mouseReleaseEvent(QMouseEvent *e) {
 	const auto to = std::exchange(_dropFilter, FilterId(0));
 	const auto pressed = std::exchange(_dragTopic, {});
 	const auto target = std::exchange(_dropTopic, {});
+	const auto beside = std::exchange(_dropChat, nullptr);
 	stopDragging();
 	const auto window = !dragged && (e->modifiers() & Qt::ControlModifier);
 	if (const auto thread = pressed.get()) {
@@ -889,6 +938,8 @@ void TreeWidget::mouseReleaseEvent(QMouseEvent *e) {
 		_controller->showThread(history);
 	} else if (to) {
 		moveToFolder(history, _dragFrom, to);
+	} else if (beside) {
+		moveChat(history, beside, _dropAfter);
 	}
 	if (dragged || window) {
 		selectActive(); // The press marked a row that was not opened.

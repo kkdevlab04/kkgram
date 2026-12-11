@@ -198,6 +198,43 @@ void TreeWidget::setTopicOrder(
 	rebuildSliding(QString());
 }
 
+QStringList TreeWidget::roomOrder(FilterId filterId) const {
+	const auto prefix = RoomOrderPrefix(filterId);
+	for (const auto &entry : _collapsed) {
+		if (entry.startsWith(prefix)) {
+			return entry.mid(prefix.size()).split(u',');
+		}
+	}
+	return {};
+}
+
+void TreeWidget::setRoomOrder(FilterId filterId, const QStringList &order) {
+	const auto prefix = RoomOrderPrefix(filterId);
+	_collapsed.removeIf([&](const QString &entry) {
+		return entry.startsWith(prefix);
+	});
+	if (!order.empty()) {
+		_collapsed.push_back(prefix + order.join(u','));
+	}
+	saveState();
+	rebuildSliding(QString());
+}
+
+void TreeWidget::placeRooms(
+		FilterId filterId,
+		std::vector<History*> &list) const {
+	const auto order = roomOrder(filterId);
+	if (order.empty()) {
+		return;
+	}
+	// Hand-placed chats first, new ones keep their order after.
+	ranges::stable_sort(list, ranges::less(), [&](History *history) {
+		const auto at = order.indexOf(
+			QString::number(history->peer->id.value));
+		return (at < 0) ? order.size() : at;
+	});
+}
+
 void TreeWidget::loadTopics(not_null<PeerData*> peer) {
 	const auto forum = peer->forum();
 	if (_watchedForums.emplace(peer->id).second) {
@@ -422,20 +459,25 @@ void TreeWidget::rebuild() {
 		auto chats = std::vector<Line>();
 		auto bots = std::vector<Line>();
 		const auto isBotFolder = (filterId && filterId == botFolder);
+		auto listed = std::vector<History*>();
 		for (const auto row : rows) {
 			if (const auto history = row->key().entry()->asHistory()) {
-				const auto bot = history->peer->isBot();
-				if ((leftovers && placed.contains(history->peer->id))
-					|| (isBotFolder
-						&& bot
-						&& ranges::contains(_ownBots, history->peer->id))) {
-					continue;
-				}
-				if (filterId) {
-					placed.emplace(history->peer->id);
-				}
-				addChat(history, filterId, bot ? bots : chats);
+				listed.push_back(history);
 			}
+		}
+		placeRooms(filterId, listed);
+		for (const auto history : listed) {
+			const auto bot = history->peer->isBot();
+			if ((leftovers && placed.contains(history->peer->id))
+				|| (isBotFolder
+					&& bot
+					&& ranges::contains(_ownBots, history->peer->id))) {
+				continue;
+			}
+			if (filterId) {
+				placed.emplace(history->peer->id);
+			}
+			addChat(not_null(history), filterId, bot ? bots : chats);
 		}
 		if (leftovers && chats.empty() && bots.empty()) {
 			_lines.erase(begin(_lines) + header, end(_lines));
@@ -447,12 +489,17 @@ void TreeWidget::rebuild() {
 		auto own = std::vector<Line>();
 		if (isBotFolder) {
 			// Every owned bot sits here, even one not added to the folder.
+			auto mine = std::vector<History*>();
 			for (const auto &id : _ownBots) {
-				const auto history = data.history(id);
+				mine.push_back(data.history(id));
+			}
+			placeRooms(filterId, mine);
+			for (const auto history : mine) {
+				const auto id = history->peer->id;
 				const auto user = history->peer->asUser();
 				if (!user || !user->isInaccessible()) { // Deleted ones go.
 					placed.emplace(id);
-					addChat(history, filterId, own);
+					addChat(not_null(history), filterId, own);
 				}
 			}
 			addGroup(filterId, "m", u"내 봇"_q, own);
@@ -480,10 +527,15 @@ void TreeWidget::rebuild() {
 		&& !archive->chatsList()->indexed()->empty()) {
 		const auto expanded = filtering || isCollapsed(kArchiveKey);
 		auto archived = std::vector<Line>();
+		auto stored = std::vector<History*>();
 		for (const auto row : archive->chatsList()->indexed()->all()) {
 			if (const auto history = row->key().entry()->asHistory()) {
-				addChat(history, FilterId(0), archived);
+				stored.push_back(history);
 			}
+		}
+		placeRooms(FilterId(0), stored);
+		for (const auto history : stored) {
+			addChat(not_null(history), FilterId(0), archived);
 		}
 		_lines.push_back({
 			.kind = Kind::Section,

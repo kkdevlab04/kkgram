@@ -192,8 +192,8 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		p.setOpacity(was);
 	});
 	if (_dragging
-		&& _dragTopic
-		&& line.thread.get() == _dragTopic.get()
+		&& ((_dragTopic && line.thread.get() == _dragTopic.get())
+			|| (_dragHistory && line.thread.get() == _dragHistory))
 		&& line.filterId == _dragFrom) {
 		p.setOpacity(p.opacity() * 0.4); // The row being carried.
 	}
@@ -528,6 +528,31 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			QRect(x, top + Scaled(3), thickness, RowHeight() - Scaled(6)),
 			thickness / 2.,
 			thickness / 2.);
+	}
+	if (_dragging
+		&& _dropChat
+		&& thread
+		&& line.filterId == _dragFrom
+		&& thread->owningHistory() == _dropChat) {
+		const auto next = (index + 1 < int(_lines.size()))
+			? _lines[index + 1].thread.get()
+			: nullptr;
+		// Before a chat marks its own row, after it marks the last topic.
+		if (_dropAfter
+			? (!next || next->owningHistory() != _dropChat)
+			: (line.kind == Kind::Chat)) {
+			const auto thickness = Scaled(3);
+			p.setPen(Qt::NoPen);
+			p.setBrush(st::windowBgActive);
+			p.drawRoundedRect(
+				QRect(
+					Scaled(kPadding),
+					_dropAfter ? (top + RowHeight() - thickness) : top,
+					width() - 2 * Scaled(kPadding),
+					thickness),
+				thickness / 2.,
+				thickness / 2.);
+		}
 	}
 }
 
