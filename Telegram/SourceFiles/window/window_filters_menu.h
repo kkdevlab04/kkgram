@@ -77,6 +77,7 @@ private:
 	const not_null<SessionController*> _session;
 	const not_null<Ui::RpWidget*> _parent;
 	Ui::RpWidget _outer;
+	const not_null<Ui::VerticalLayout*> _bottom;
 	Ui::SideBarButton _menu;
 	Ui::ScrollArea _scroll;
 	not_null<Ui::VerticalLayout*> _container;

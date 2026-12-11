@@ -226,22 +226,22 @@ createThemeLink: InputField(defaultInputField) {
 	heightMin: 34px;
 }
 
-windowFiltersWidth: 62px;
+windowFiltersWidth: 54px;
 windowFiltersButton: SideBarButton(defaultSideBarButton) {
-	textTop: 36px;
-	textSkip: 1px;
-	minHeight: 54px;
+	textTop: 30px;
+	textSkip: 0px;
+	minHeight: 45px;
 	minTextWidth: 48px;
 	style: TextStyle(defaultTextStyle) {
-		font: font(11px semibold);
+		font: font(10px semibold);
 	}
 	badgeStyle: TextStyle(defaultTextStyle) {
-		font: font(12px semibold);
+		font: font(11px semibold);
 	}
 	badgeSkip: 4px;
-	badgeHeight: 17px;
+	badgeHeight: 15px;
 	badgeStroke: 2px;
-	badgePosition: point(3px, 4px);
+	badgePosition: point(3px, 2px);
 	iconPosition: point(-1px, 3px);
 }
 windowFiltersButtonTextOnly: SideBarButton(windowFiltersButton) {
@@ -251,12 +251,12 @@ windowFiltersButtonTextOnly: SideBarButton(windowFiltersButton) {
 }
 windowFiltersButtonIconsOnly: SideBarButton(windowFiltersButton) {
 	iconPosition: point(-1px, -1px);
-	minHeight: 54px;
+	minHeight: 40px;
 }
 windowFiltersMainMenu: SideBarButton(windowFiltersButton) {
 	icon: icon {{ "dialogs/dialogs_menu", sideBarIconFg }};
 	iconPosition: point(-1px, -1px);
-	minHeight: 54px;
+	minHeight: 40px;
 }
 windowFiltersMainMenuUnread: icon {
 	{ "dialogs/dialogs_menu_unread", sideBarIconFg },

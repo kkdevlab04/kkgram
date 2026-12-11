@@ -103,6 +103,7 @@ FiltersMenu::FiltersMenu(
 : _session(session)
 , _parent(parent)
 , _outer(_parent)
+, _bottom(Ui::CreateChild<Ui::VerticalLayout>(&_outer))
 , _menu(&_outer, TextWithEntities(), st::windowFiltersMainMenu)
 , _scroll(&_outer)
 , _container(
@@ -128,10 +129,7 @@ void FiltersMenu::setup() {
 	_outer.setAttribute(Qt::WA_OpaquePaintEvent);
 	_outer.show();
 
-	// Keep the sidebar's Tab chain in visual order: the main menu button
-	// above the scroll area, and inside it the folders list (entered at
-	// its roving Tab-stop), the favorite link and the edit button - even
-	// as folders are reordered and the favorite appears or disappears.
+	// Tab follows the visual order: menu, folders, favorite, edit at the bottom.
 	_outer.setVisualTabOrder(true);
 	_container->setVisualTabOrder(true);
 	_outer.paintRequest(
@@ -142,14 +140,19 @@ void FiltersMenu::setup() {
 		p.drawRect(clip);
 	}, _outer.lifetime());
 
-	_parent->heightValue(
-	) | rpl::on_next([=](int height) {
+	rpl::combine(
+		_parent->heightValue(),
+		_bottom->heightValue()
+	) | rpl::on_next([=](int height, int) {
 		const auto width = st::windowFiltersWidth;
 		_outer.setGeometry({ 0, 0, width, height });
 		_menu.resizeToWidth(width);
 		_menu.move(0, 0);
+		_bottom->resizeToWidth(width);
+		const auto bottom = _bottom->height();
+		_bottom->move(0, height - bottom);
 		_scroll.setGeometry(
-			{ 0, _menu.height(), width, height - _menu.height() });
+			{ 0, _menu.height(), width, height - _menu.height() - bottom });
 		_container->resizeToWidth(width);
 		_container->move(0, 0);
 	}, _outer.lifetime());
@@ -196,7 +199,7 @@ void FiltersMenu::setup() {
 			return;
 		}
 		_setup = prepareButton(
-			_container,
+			_bottom,
 			-1,
 			{ TextWithEntities{ tr::lng_filters_setup(tr::now) } },
 			Ui::FilterIcon::Edit);
@@ -453,11 +456,11 @@ void FiltersMenu::setupList() {
 	_list = _container->add(object_ptr<TabListLayout>(_container));
 	_list->setAccessibleName(tr::lng_filters_title(tr::now));
 	_setup = prepareButton(
-		_container,
+		_bottom,
 		-1,
 		{ TextWithEntities{ tr::lng_filters_setup(tr::now) } },
 		Ui::FilterIcon::Edit);
-	_reorder = std::make_unique<Ui::VerticalLayoutReorder>(_list, &_scroll);
+	_reorder =std::make_unique<Ui::VerticalLayoutReorder>(_list, &_scroll);
 
 	_reorder->updates(
 	) | rpl::on_next([=](Ui::VerticalLayoutReorder::Single data) {
@@ -506,8 +509,7 @@ void FiltersMenu::updateFavorite() {
 
 void FiltersMenu::createFavorite() {
 	_favorite = base::unique_qptr<Ui::SlideWrap<FolderFavoriteButton>>(
-		_container->insert(
-			_container->count() - 1,
+		_container->add(
 			object_ptr<Ui::SlideWrap<FolderFavoriteButton>>(
 				_container,
 				object_ptr<FolderFavoriteButton>(
