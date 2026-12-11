@@ -280,6 +280,19 @@ void TreeWidget::rebuild() {
 					return ranges::find(order, topic->rootId()) - begin(order);
 				});
 			}
+			// Operations rooms put the shared topics in the same cells everywhere.
+			const auto shared = std::array{
+				u"일반"_q, u"매출"_q, u"신청"_q, u"CS"_q, u"운영"_q, u"에러"_q };
+			const auto rank = [&](Data::ForumTopic *topic) {
+				return ranges::find(shared, topic->title().trimmed())
+					- begin(shared);
+			};
+			if (ranges::count_if(topics, [&](Data::ForumTopic *topic) {
+				const auto value = rank(topic);
+				return (value > 0) && (value < int(shared.size()));
+			}) >= 3) {
+				ranges::stable_sort(topics, ranges::less(), rank);
+			}
 			const auto onlyUnread = showsOnlyUnread(filterId);
 			for (const auto topic : topics) {
 				const auto state = topic->chatListBadgesState();
