@@ -70,14 +70,24 @@ TreeWidget::LineId TreeWidget::IdOf(const Line &line) {
 void TreeWidget::placeLines() {
 	// Short names stand three in a row, long ones two and may be cut.
 	auto bottom = headerHeight();
-	auto used = 0; // Sixths of the topic row.
+	auto used = 0; // Units of the topic row.
+	auto row = std::vector<Line*>(); // Cells of that row share its height.
+	auto tall = 0;
+	const auto closeRow = [&] {
+		for (const auto cell : row) {
+			cell->height = tall;
+		}
+		row.clear();
+		bottom += std::exchange(tall, 0);
+		used = 0;
+	};
+	const auto stacked = TopicStacked();
 	auto before = Kind::Section;
 	for (auto &line : _lines) {
 		const auto previous = std::exchange(before, line.kind);
 		if (line.kind != Kind::Topic) {
 			if (used) {
-				bottom += RowHeight();
-				used = 0;
+				closeRow();
 			}
 			if (line.kind == Kind::Section
 				&& !line.depth
@@ -96,7 +106,8 @@ void TreeWidget::placeLines() {
 			line.top = bottom;
 			line.left = 0;
 			line.width = width();
-			bottom += RowHeight();
+			line.height = RowHeight();
+			bottom += line.height;
 			continue;
 		}
 		const auto nameLeft = Scaled(kPadding)
@@ -107,7 +118,7 @@ void TreeWidget::placeLines() {
 		const auto available = std::max(
 			width() - Scaled(kTopicRightMargin) - left,
 			1);
-		const auto sixth = available / float64(kRowSixths);
+		const auto unit = available / float64(kRowUnits);
 		const auto thirds = available
 			>= 3 * Scaled(kTopicCellWidth + 4 * HistoryView::TextZoom());
 		const auto &font = (line.unread > 0 || line.quiet > 0)
@@ -122,22 +133,31 @@ void TreeWidget::placeLines() {
 				? Scaled(kDraftWidth)
 				: 0)
 			+ Scaled(1);
-		const auto columns = TopicColumns();
-		const auto third = columns
-			? (columns == 3)
-			: (thirds && needed <= int(2 * sixth));
-		const auto span = third ? 2 : 3;
-		if (used + span > kRowSixths) {
-			bottom += RowHeight();
-			used = 0;
+		const auto fixed = TopicColumns();
+		// Stacked cells need only their name, so they fill the width.
+		const auto columns = fixed
+			? fixed
+			: stacked
+			? std::clamp(available / Scaled(kTopicCellWidth), 2, 8)
+			: (thirds && needed <= int(kRowUnits / 3 * unit))
+			? 3
+			: 2;
+		const auto span = kRowUnits / columns;
+		if (used + span > kRowUnits) {
+			closeRow();
 		}
 		line.top = bottom;
-		line.left = left + int(used * sixth);
-		line.width = int((used + span) * sixth) - int(used * sixth);
+		line.left = left + int(used * unit);
+		line.width = int((used + span) * unit) - int(used * unit);
 		used += span;
+		const auto note = line.thread
+			&& (HasDraft(line.thread.get())
+				|| !_marks.text(line.thread.get()).isEmpty());
+		row.push_back(&line);
+		tall = std::max(tall, stacked ? StackedHeight(note) : RowHeight());
 	}
 	if (used) {
-		bottom += RowHeight();
+		closeRow();
 	}
 	const auto viewport = parentWidget() ? parentWidget()->height() : 0;
 	// Fill the whole scroll viewport, so the space below rows is not black.

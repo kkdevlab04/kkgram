@@ -52,13 +52,14 @@ struct ViewOptions {
 	bool folderTabs = false;
 	bool topicTabs = false;
 	int topicColumns = 0;
+	bool topicStacked = false;
 };
 
 [[nodiscard]] QString ViewOptionsPath() {
 	return cWorkingDir() + u"tdata/kk_view_options"_q;
 }
 
-// Two flags as "0"/"1" and the topic columns as "0", "2" or "3".
+// Two flags as "0"/"1", the topic columns as "0" or "2".."8", the stacked flag.
 [[nodiscard]] ViewOptions &CurrentViewOptions() {
 	static auto result = [] {
 		auto file = QFile(ViewOptionsPath());
@@ -69,7 +70,8 @@ struct ViewOptions {
 		return ViewOptions{
 			.folderTabs = (bytes.size() > 0) && (bytes[0] == '1'),
 			.topicTabs = (bytes.size() > 1) && (bytes[1] == '1'),
-			.topicColumns = (columns == 2 || columns == 3) ? columns : 0,
+			.topicColumns = (columns >= 2 && columns <= 8) ? columns : 0,
+			.topicStacked = (bytes.size() > 3) && (bytes[3] == '1'),
 		};
 	}();
 	return result;
@@ -88,6 +90,7 @@ void SaveViewOptions() {
 			options.folderTabs ? '1' : '0',
 			options.topicTabs ? '1' : '0',
 			char('0' + options.topicColumns),
+			options.topicStacked ? '1' : '0',
 		};
 		file.write(bytes, sizeof(bytes));
 	}
@@ -122,6 +125,15 @@ int TopicColumns() {
 
 void SetTopicColumns(int columns) {
 	CurrentViewOptions().topicColumns = columns;
+	SaveViewOptions();
+}
+
+bool TopicStacked() {
+	return CurrentViewOptions().topicStacked;
+}
+
+void SetTopicStacked(bool stacked) {
+	CurrentViewOptions().topicStacked = stacked;
 	SaveViewOptions();
 }
 

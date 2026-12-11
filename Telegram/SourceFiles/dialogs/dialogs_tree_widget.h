@@ -111,6 +111,7 @@ private:
 		bool apart = false; // The first row of a room after another one.
 		int left = 0; // Topics share a row, other lines take all of it.
 		int width = 0;
+		int height = 0; // Stacked topic rows are taller than the rest.
 	};
 	// Identifies a row across rebuilds: folder, collapse key, thread.
 	using LineId = std::tuple<FilterId, QString, const void*>;

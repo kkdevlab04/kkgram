@@ -1,6 +1,7 @@
 #include "dialogs/dialogs_tree_widget.h"
 
 #include "dialogs/dialogs_tree_widget_common.h"
+#include "dialogs/dialogs_view_options.h"
 #include "data/data_forum_topic.h"
 #include "data/data_peer.h"
 #include "data/data_thread.h"
@@ -93,7 +94,7 @@ using namespace Tree;
 // Inset from the column edges, a topic cell only from its neighbors.
 QRect TreeWidget::PillRect(const Line &line, int top) {
 	const auto skip = Scaled((line.kind == Kind::Topic) ? 1 : kPillSkip);
-	return QRect(line.left, top, line.width, RowHeight()).marginsRemoved(
+	return QRect(line.left, top, line.width, line.height).marginsRemoved(
 		{ skip, Scaled(1), skip, Scaled(1) });
 }
 
@@ -150,7 +151,7 @@ void TreeWidget::paintEvent(QPaintEvent *e) {
 	for (auto i = int(_lines.size()) - 1; i >= 0; --i) {
 		auto top = _lines[i].top;
 		if (!sliding) {
-			if (top <= clip.bottom() && top + RowHeight() > clip.top()) {
+			if (top <= clip.bottom() && top + _lines[i].height > clip.top()) {
 				paintLine(p, i, top);
 			}
 			continue;
@@ -184,7 +185,7 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			color);
 	}
 	const auto id = IdOf(line);
-	const auto rect = QRect(0, top, width(), RowHeight());
+	const auto rect = QRect(0, top, width(), line.height);
 	const auto pill = PillRect(line, top);
 	const auto radius = Scaled(kPillRadius);
 	const auto selected = (index == _selected);
@@ -248,7 +249,7 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		const auto x = AvatarLeft(Scaled(kPadding)
 			+ (line.depth - 2) * Scaled(kIndent)) + AvatarSize() / 2;
 		const auto from = top + (first ? Scaled(2) : 0);
-		const auto till = top + RowHeight() - (last ? Scaled(6) : 0);
+		const auto till = top + line.height - (last ? Scaled(6) : 0);
 		const auto thickness = Scaled(15) / 10.;
 		auto color = st::dialogsTextFg->c;
 		color.setAlphaF(0.3);
@@ -346,6 +347,7 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 	const auto icon = iconOf(line.iconKey);
 	const auto size = AvatarSize();
 	const auto cell = (line.kind == Kind::Topic);
+	const auto stacked = cell && TopicStacked();
 	const auto nameLeft = cell
 		? (line.left + Scaled(4) + size + Scaled(3))
 		: (Scaled(kPadding) + (line.depth + 1) * Scaled(kIndent));
@@ -364,13 +366,17 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 				line.left,
 				top + Scaled(2),
 				line.width - Scaled(1),
-				RowHeight() - Scaled(4)),
+				line.height - Scaled(4)),
 			Scaled(kPillRadius),
 			Scaled(kPillRadius));
 	}
 	const auto avatar = QRect(
-		cell ? (line.left + Scaled(4)) : AvatarLeft(nameLeft),
-		top + (RowHeight() - size) / 2,
+		stacked
+			? (line.left + (line.width - size) / 2)
+			: cell
+			? (line.left + Scaled(4))
+			: AvatarLeft(nameLeft),
+		top + (stacked ? Scaled(2) : (line.height - size) / 2),
 		size,
 		size);
 	const auto thread = line.thread.get();
@@ -456,14 +462,43 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 	}
 	const auto nameRight = room - MarkSpace(status);
 	p.setPen(alert ? st::attentionButtonFg : nameFg);
-	const auto nameEnd = drawName(
-		(line.unread > 0 || line.quiet > 0)
-			? Zoomed(st::semiboldFont)
-			: Zoomed(st::dialogsTextFont),
+	const auto &nameFont = (line.unread > 0 || line.quiet > 0)
+		? st::semiboldFont
+		: st::dialogsTextFont;
+	if (stacked) {
+		const auto font = Zoomed(nameFont);
+		const auto under = avatar.y() + avatar.height();
+		const auto inner = std::max(line.width - Scaled(2), 0);
+		p.setFont(font);
+		p.drawText(
+			QRect(line.left, under, line.width, font->height),
+			Qt::AlignCenter,
+			font->elided(TopicLabel(line.text), inner));
+		// The mark and the draft sign go under the name, whatever its width.
+		auto note = _marks.text(thread);
+		if (draft) {
+			note = u"✏️"_q + note;
+		}
+		if (!note.isEmpty()) {
+			p.setFont(BadgeFont());
+			p.setPen(active ? st::dialogsNameFgActive : st::dialogsTextFg);
+			p.drawText(
+				QRect(
+					line.left,
+					under + font->height,
+					line.width,
+					BadgeFont()->height),
+				Qt::AlignCenter,
+				BadgeFont()->elided(note, inner));
+		}
+		status = QString();
+	}
+	const auto nameEnd = stacked ? 0. : drawName(
+		Zoomed(nameFont),
 		nameLeft,
 		nameRight,
 		0.); // The count sits on the picture.
-	if (draft) {
+	if (draft && !stacked) {
 		p.setFont(Zoomed(st::dialogsTextFont));
 		p.setPen(nameFg);
 		p.drawText(
@@ -525,7 +560,7 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 		p.setPen(Qt::NoPen);
 		p.setBrush(st::windowBgActive);
 		p.drawRoundedRect(
-			QRect(x, top + Scaled(3), thickness, RowHeight() - Scaled(6)),
+			QRect(x, top + Scaled(3), thickness, line.height - Scaled(6)),
 			thickness / 2.,
 			thickness / 2.);
 	}
@@ -547,7 +582,7 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 			p.drawRoundedRect(
 				QRect(
 					Scaled(kPadding),
-					_dropAfter ? (top + RowHeight() - thickness) : top,
+					_dropAfter ? (top + line.height - thickness) : top,
 					width() - 2 * Scaled(kPadding),
 					thickness),
 				thickness / 2.,

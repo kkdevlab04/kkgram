@@ -31,7 +31,7 @@ constexpr auto kBotFatherId = BareId(93372553);
 constexpr auto kDraftWidth = 18;
 constexpr auto kTopicCellWidth = 56; // The narrowest topic column.
 constexpr auto kTopicRightMargin = 24; // Free space after the columns.
-constexpr auto kRowSixths = 6; // A topic takes a third or a half.
+constexpr auto kRowUnits = 840; // Splits evenly into 2 to 8 columns.
 constexpr auto kTopicNameLength = 6;
 
 [[nodiscard]] inline int Scaled(int value) {
@@ -111,6 +111,14 @@ constexpr auto kTopicNameLength = 6;
 
 [[nodiscard]] inline int AvatarLeft(int nameLeft) {
 	return nameLeft - Scaled(6) - AvatarSize();
+}
+
+// Picture, name and, when there is something to tell, a note under them.
+[[nodiscard]] inline int StackedHeight(bool note) {
+	return Scaled(4)
+		+ AvatarSize()
+		+ Zoomed(st::semiboldFont)->height
+		+ (note ? BadgeFont()->height : 0);
 }
 
 // A topic cell drops the spaces and keeps the first characters only.

@@ -2676,7 +2676,7 @@ void SetupThemeSettings(
 	addSlider(
 		u"토픽 열"_q,
 		0,
-		2,
+		7,
 		columns ? (columns - 1) : 0,
 		[](int value) {
 			return value ? u"%1열"_q.arg(value + 1) : u"자동"_q;
@@ -2748,6 +2748,11 @@ void SetupThemeSettings(
 			set(checked);
 		}, container->lifetime());
 	};
+	addStrip(
+		u"토픽 이름을 아이콘 아래에"_q,
+		&st::menuIconTopics,
+		Dialogs::TopicStacked,
+		Dialogs::SetTopicStacked);
 	addStrip(
 		u"폴더 탭 줄 보이기"_q,
 		&st::menuIconShowInFolder,

@@ -508,7 +508,7 @@ QRect TreeWidget::selectedRect() const {
 			0,
 			_lines[_selected].top - headerHeight(),
 			width(),
-			RowHeight() + headerHeight());
+			_lines[_selected].height + headerHeight());
 }
 
 void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
@@ -538,7 +538,7 @@ void TreeWidget::contextMenuEvent(QContextMenuEvent *e) {
 		? e->globalPos()
 		: mapToGlobal(QPoint(
 			_lines[index].left + _lines[index].width / 2,
-			_lines[index].top + RowHeight()));
+			_lines[index].top + _lines[index].height));
 	if (header) {
 		const auto folder = _lines[index].filterId;
 		if (folder) {
@@ -716,7 +716,7 @@ int TreeWidget::lineIndexAt(QPoint position) const {
 	}
 	--i;
 	// The gap above a folder belongs to no row.
-	if (y >= i->top + RowHeight()) {
+	if (y >= i->top + i->height) {
 		return -1;
 	}
 	// Topics of one row are told apart by where they sit across it.
