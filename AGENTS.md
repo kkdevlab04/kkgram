@@ -67,6 +67,8 @@ done | sort
 
 ## Working from Codex on Windows + WSL
 
+Applies only to a WSL checkout. The checkout at `C:\Dev\Apps\kkgram` is native Windows: skip this section there.
+
 This checkout may be opened in Codex Desktop through the Windows UNC path `\\wsl.localhost\{distro}\home\{user}\Telegram\tdesktop`, while the real Linux path is `/home/{user}/Telegram/tdesktop`. Treat it as a WSL/Linux checkout first, not as a native Windows checkout.
 
 - Prefer running repository-aware commands through WSL:
@@ -94,7 +96,7 @@ wsl.exe -d {distro} --shell-type login --cd /home/{user}/Telegram/tdesktop -- Te
 
 ## Build System Structure
 
-The build system expects this directory layout:
+The build system expects this directory layout (upstream example; `L:\` is not a path on this PC, and `Libraries` / `ThirdParty` are not present next to `C:\Dev\Apps\kkgram`, so check before building):
 
 ```text
 L:\Telegram\                    # BuildPath
