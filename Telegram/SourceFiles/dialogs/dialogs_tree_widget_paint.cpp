@@ -335,11 +335,20 @@ void TreeWidget::paintLine(Painter &p, int index, int top) {
 				Qt::AlignCenter,
 				icon);
 		}
+		const auto addsBots = (line.key == SectionKey(line.filterId, "m"));
+		if (addsBots) {
+			p.setFont(Zoomed(st::normalFont));
+			p.setPen(st::windowActiveTextFg);
+			p.drawText(
+				QRect(NewBotLeft(width()), top, width(), RowHeight()),
+				Qt::AlignLeft | Qt::AlignVCenter,
+				kNewBotLabel);
+		}
 		p.setPen(toggleFg);
 		drawName(
 			Zoomed(st::semiboldFont),
 			left + Scaled(kToggleWidth) + slot + Scaled(4),
-			width() - Scaled(kPadding),
+			addsBots ? NewBotLeft(width()) : (width() - Scaled(kPadding)),
 			1. - open); // A closed section tells what waits inside.
 		return;
 	}

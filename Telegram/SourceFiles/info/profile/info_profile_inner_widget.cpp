@@ -408,25 +408,6 @@ private:
 			}
 			Ui::AddSkip(box, 6);
 		}
-		// Only BotFather creates and deletes bots, so the rows just open it.
-		const auto addBotFatherRow = [=](
-				not_null<Ui::VerticalLayout*> to,
-				const QString &label,
-				const QString &value,
-				const QString &start) {
-			to->add(object_ptr<CopyRow>(
-				to,
-				window,
-				label,
-				value
-			))->setClickedCallback([=] {
-				window->showPeerByLink({
-					.usernameOrId = u"BotFather"_q,
-					.resolveType = Window::ResolveType::BotStart,
-					.startToken = start,
-				});
-			});
-		};
 		if (!bots.empty()) {
 			addTitle(
 				inner,
@@ -449,17 +430,22 @@ private:
 				}
 				if (bot->botInfo && bot->botInfo->canEditInformation) {
 					box->add(object_ptr<BotKeyRow>(box, window, bot));
-					addBotFatherRow(
+					// Only BotFather deletes bots, this opens its menu there.
+					box->add(object_ptr<CopyRow>(
 						box,
+						window,
 						u"관리"_q,
-						u"삭제·설정 열기"_q,
-						bot->username());
+						u"삭제·설정 열기"_q
+					))->setClickedCallback([=, start = bot->username()] {
+						window->showPeerByLink({
+							.usernameOrId = u"BotFather"_q,
+							.resolveType = Window::ResolveType::BotStart,
+							.startToken = start,
+						});
+					});
 				}
 				Ui::AddSkip(box, 6);
 			}
-			const auto box = addBox();
-			addBotFatherRow(box, u"새 봇"_q, u"만들기 열기"_q, u"newbot"_q);
-			Ui::AddSkip(box, 6);
 		}
 		inner->resizeToWidth(inner->width());
 		raw->toggle(inner->count() > 0, anim::type::instant);

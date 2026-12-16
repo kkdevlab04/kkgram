@@ -39,6 +39,7 @@
 #include "window/window_peer_menu.h"
 #include "window/window_separate_id.h"
 #include "window/window_session_controller.h"
+#include "window/window_session_controller_link_info.h"
 #include "settings.h"
 #include "styles/style_chat.h" // popupMenuExpandedSeparator
 #include "styles/style_dialogs.h"
@@ -883,7 +884,16 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 	}
 	const auto x = e->pos().x();
 	const auto nameLeft = Scaled(kPadding) + (line.depth + 1) * Scaled(kIndent);
-	if (line.kind == Kind::Section) {
+	if (line.kind == Kind::Section
+		&& line.key == SectionKey(line.filterId, "m")
+		&& x >= NewBotLeft(width())) {
+		// Only BotFather creates bots, its start button confirms.
+		_controller->showPeerByLink({
+			.usernameOrId = u"BotFather"_q,
+			.resolveType = Window::ResolveType::BotStart,
+			.startToken = u"newbot"_q,
+		});
+	} else if (line.kind == Kind::Section) {
 		toggleCollapsed(line.key);
 	} else if (line.kind == Kind::Chat && x >= AvatarLeft(nameLeft) && x < nameLeft) {
 		openIconMenu(line.iconKey);

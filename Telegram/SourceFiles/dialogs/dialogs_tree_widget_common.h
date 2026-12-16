@@ -147,4 +147,13 @@ constexpr auto kTopicNameLength = 6;
 	return u"%1:%2"_q.arg(kind).arg(filterId);
 }
 
+// Sits at the right end of the own bots header.
+inline const auto kNewBotLabel = u"+ 새 봇 만들기"_q;
+
+[[nodiscard]] inline int NewBotLeft(int width) {
+	return width
+		- Scaled(kPadding)
+		- Zoomed(st::normalFont)->width(kNewBotLabel);
+}
+
 } // namespace Dialogs::Tree
