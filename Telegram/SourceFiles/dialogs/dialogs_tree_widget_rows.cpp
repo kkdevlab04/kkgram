@@ -485,6 +485,21 @@ void TreeWidget::rebuild() {
 				listed.push_back(history);
 			}
 		}
+		if (isBotFolder) {
+			// A bot in no folder belongs here too, not with the leftovers.
+			for (const auto row : data.chatsList(nullptr)->indexed()->all()) {
+				const auto history = row->key().entry()->asHistory();
+				const auto user = history ? history->peer->asUser() : nullptr;
+				if (user
+					&& user->isBot()
+					&& !user->isInaccessible()
+					&& ranges::none_of(filters.list(), [&](const auto &filter) {
+						return filter.id() && history->inChatList(filter.id());
+					})) {
+					listed.push_back(history);
+				}
+			}
+		}
 		placeRooms(filterId, listed);
 		for (const auto history : listed) {
 			const auto bot = history->peer->isBot();
