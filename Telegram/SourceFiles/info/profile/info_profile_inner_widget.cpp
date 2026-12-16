@@ -66,6 +66,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "window/window_session_controller_link_info.h"
 
 #include "styles/style_info.h"
+#include "styles/style_menu_icons.h"
 
 #include <QtCore/QMimeData>
 #include <QtCore/QRegularExpression>
@@ -201,7 +202,7 @@ protected:
 };
 
 // Shown on screen by request, but never written to disk or to the log.
-class BotKeyRow final : public CopyRow {
+class BotKeyRow : public CopyRow {
 public:
 	BotKeyRow(
 		QWidget *parent,
@@ -228,6 +229,12 @@ protected:
 	bool copyable() const override {
 		return !_key.isEmpty();
 	}
+	[[nodiscard]] QString key() const {
+		return _key;
+	}
+	[[nodiscard]] QString status() const {
+		return _status;
+	}
 
 private:
 	void setStatus(const QString &status) {
@@ -238,6 +245,7 @@ private:
 		update();
 	}
 
+protected:
 	void requestKey() {
 		const auto session = &_window->session();
 		const auto father = session->data().userLoaded(
@@ -287,6 +295,7 @@ private:
 		QGuiApplication::clipboard()->setMimeData(data.release());
 	}
 
+private:
 	// Newest first, so a reissued key wins over the old one.
 	[[nodiscard]] QString findKey(const MTPmessages_Messages &result) const {
 		const auto pattern = QRegularExpression(
@@ -310,6 +319,59 @@ private:
 	const QString _id;
 	QString _key;
 	QString _status;
+
+};
+
+// Everything about an own bot in one paste, the key included.
+class BotCopyAllRow final : public BotKeyRow {
+public:
+	BotCopyAllRow(
+		QWidget *parent,
+		not_null<Window::SessionController*> window,
+		not_null<UserData*> bot)
+	: BotKeyRow(parent, window, bot) {
+		setAccessibleName(u"봇 정보 전체 복사"_q);
+		setClickedCallback([=] {
+			if (key().isEmpty()) {
+				_window->showToast(status());
+				requestKey();
+				return;
+			}
+			copySecret(u"봇 이름: %1\n봇 ID: %2\n유저네임: @%3\nAPI 키: %4"_q.arg(
+				bot->name(),
+				QString::number(peerToUser(bot->id).bare),
+				bot->username(),
+				key()));
+			_window->showToast(
+				u"API 키까지 전부 복사했어요. 붙여넣는 곳을 확인하세요."_q);
+		});
+	}
+
+protected:
+	int resizeGetHeight(int newWidth) override {
+		return kHeight;
+	}
+
+	void paintEvent(QPaintEvent *e) override {
+		auto p = Painter(this);
+		p.fillRect(e->rect(), isOver() ? st::windowBgOver : st::windowBg);
+		st::menuIconCopy.paint(
+			p,
+			kIconLeft,
+			(height() - st::menuIconCopy.height()) / 2,
+			width());
+		p.setFont(st::normalFont);
+		p.setPen(st::windowFg);
+		p.drawText(
+			QRect(kTextLeft, 0, width() - kTextLeft, height()),
+			Qt::AlignLeft | Qt::AlignVCenter,
+			u"전체 복사"_q);
+	}
+
+private:
+	static constexpr auto kHeight = 40;
+	static constexpr auto kIconLeft = 24;
+	static constexpr auto kTextLeft = 79;
 
 };
 
@@ -781,6 +843,15 @@ object_ptr<Ui::RpWidget> InnerWidget::setupContent(
 	// Leave/join/report stay last, so the leave action is at the bottom.
 	blocks.addSeparator();
 	AddActionsBlocks(blocks, _controller, _peer);
+	if (const auto user = _peer->asBot()) {
+		if (user->botInfo->canEditInformation && !_sublist) {
+			blocks.addSeparator();
+			blocks.add(object_ptr<BotCopyAllRow>(
+				result.data(),
+				_controller->parentController(),
+				user));
+		}
+	}
 	Ui::AddSkip(result.data(), skip);
 	return result;
 }
