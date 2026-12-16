@@ -63,6 +63,7 @@ https://github.com/telegramdesktop/tdesktop/blob/master/LEGAL
 #include "ui/vertical_list.h"
 #include "ui/widgets/popup_menu.h"
 #include "window/window_session_controller.h"
+#include "window/window_session_controller_link_info.h"
 
 #include "styles/style_info.h"
 
@@ -407,10 +408,29 @@ private:
 			}
 			Ui::AddSkip(box, 6);
 		}
+		// Only BotFather creates and deletes bots, so the rows just open it.
+		const auto addBotFatherRow = [=](
+				not_null<Ui::VerticalLayout*> to,
+				const QString &label,
+				const QString &value,
+				const QString &start) {
+			to->add(object_ptr<CopyRow>(
+				to,
+				window,
+				label,
+				value
+			))->setClickedCallback([=] {
+				window->showPeerByLink({
+					.usernameOrId = u"BotFather"_q,
+					.resolveType = Window::ResolveType::BotStart,
+					.startToken = start,
+				});
+			});
+		};
 		if (!bots.empty()) {
 			addTitle(
 				inner,
-				u"봇 %1개 · 파란 글씨를 누르면 복사"_q.arg(bots.size()),
+				u"봇 %1개 · 파란 글씨를 누르면 복사·열기"_q.arg(bots.size()),
 				false);
 			for (const auto &bot : bots) {
 				const auto box = addBox();
@@ -429,9 +449,17 @@ private:
 				}
 				if (bot->botInfo && bot->botInfo->canEditInformation) {
 					box->add(object_ptr<BotKeyRow>(box, window, bot));
+					addBotFatherRow(
+						box,
+						u"관리"_q,
+						u"삭제·설정 열기"_q,
+						bot->username());
 				}
 				Ui::AddSkip(box, 6);
 			}
+			const auto box = addBox();
+			addBotFatherRow(box, u"새 봇"_q, u"만들기 열기"_q, u"newbot"_q);
+			Ui::AddSkip(box, 6);
 		}
 		inner->resizeToWidth(inner->width());
 		raw->toggle(inner->count() > 0, anim::type::instant);
