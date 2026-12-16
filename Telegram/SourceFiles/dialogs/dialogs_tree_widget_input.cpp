@@ -887,12 +887,17 @@ void TreeWidget::mousePressEvent(QMouseEvent *e) {
 	if (line.kind == Kind::Section
 		&& line.key == SectionKey(line.filterId, "m")
 		&& x >= NewBotLeft(width())) {
-		// Only BotFather creates bots, its start button confirms.
-		_controller->showPeerByLink({
-			.usernameOrId = u"BotFather"_q,
-			.resolveType = Window::ResolveType::BotStart,
-			.startToken = u"newbot"_q,
-		});
+		// Only BotFather creates bots, it asks for the name next.
+		auto &session = _controller->session();
+		if (const auto bot = session.data().peerByUsername(u"botfather"_q)) {
+			auto message = Api::MessageToSend(
+				Api::SendAction(session.data().history(bot)));
+			message.textWithTags.text = u"/newbot"_q;
+			session.api().sendMessage(std::move(message));
+			_controller->showPeerHistory(bot);
+		} else {
+			_controller->showPeerByLink({ .usernameOrId = u"BotFather"_q });
+		}
 	} else if (line.kind == Kind::Section) {
 		toggleCollapsed(line.key);
 	} else if (line.kind == Kind::Chat && x >= AvatarLeft(nameLeft) && x < nameLeft) {
